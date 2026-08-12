@@ -1,5 +1,6 @@
 import AppKit
 import SceneKit
+import Darwin
 
 // MARK: - 偏好设置
 
@@ -123,6 +124,23 @@ final class WallpaperManager {
             w.orderFrontRegardless()
         }
     }
+
+    /// 导出每个窗口当前渲染帧到 /tmp（SIGUSR1 诊断用）。
+    func exportSnapshots() {
+        for (i, w) in windows.enumerated() {
+            let img = w.scnView.snapshot()
+            guard let tiff = img.tiffRepresentation,
+                  let rep = NSBitmapImageRep(data: tiff),
+                  let pngData = rep.representation(using: NSBitmapImageRep.FileType.png,
+                                                   properties: [:]) else {
+                NSLog("LivePanoWallpaper: 快照 \(i) 编码失败")
+                continue
+            }
+            let url = URL(fileURLWithPath: "/tmp/wallpaper_snapshot_\(i).png")
+            try? pngData.write(to: url)
+            NSLog("LivePanoWallpaper: 快照已存 \(url.path)")
+        }
+    }
 }
 
 // MARK: - 应用控制器
@@ -140,6 +158,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
 
         manager = WallpaperManager(image: image)
+        _signalManager = manager
         manager.rebuild()
         manager.applySpeed()
 
@@ -301,10 +320,28 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 }
 
+// MARK: - 诊断：SIGUSR1 触发快照导出（kill -USR1 <pid> 后查看 /tmp/wallpaper_snapshot_*.png）
+
+var _signalManager: WallpaperManager?
+
+func dumpSnapshotsToDisk() {
+    guard let mgr = _signalManager else { NSLog("LivePanoWallpaper: 无 manager，跳过快照"); return }
+    mgr.exportSnapshots()
+}
+
+func handleSIGUSR1(_ sig: Int32) {
+    signal(SIGUSR1, SIG_IGN)
+    DispatchQueue.main.async {
+        dumpSnapshotsToDisk()
+        signal(SIGUSR1, handleSIGUSR1)
+    }
+}
+
 // MARK: - 入口
 
 let app = NSApplication.shared
 let controller = AppController()
 app.delegate = controller
 app.setActivationPolicy(.accessory)   // 无 Dock 图标
+signal(SIGUSR1, handleSIGUSR1)
 app.run()
