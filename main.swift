@@ -407,7 +407,7 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     private func refreshMenu() {
         toggleItem?.title = Prefs.enabled ? "暂停壁纸" : "启用壁纸"
-        toggleItem?.state = Prefs.enabled ? .off : .on
+        toggleItem?.state = Prefs.enabled ? .on : .off   // 打勾 = 壁纸正在运行
         darkDimItem?.state = Prefs.darkDim ? .on : .off
 
         guard let menu = statusItem.menu else { return }
