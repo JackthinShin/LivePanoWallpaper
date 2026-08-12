@@ -89,3 +89,16 @@ CADisplayLink 驱动旋转 → 菜单栏改速度/可见性 → 息屏/锁屏暂
 ## 范围外（YAGNI）
 
 - 多图文件夹轮播、拖拽交互、垂直漂移、自定义贴图、动态桌面 HEIC
+
+## 实现记录（2026-08-12）
+
+- **贴图方向校准**：用 `tools/make_synthetic.py` 合成带方向标识的等距图（天=红/地=蓝/经度0=白条/±90=绿黄条），
+  `tools/orient_test` 对 flipU×flipV 四种组合离屏渲染，`tools/analyze.py` 判定。
+  结论：`flipU=true, flipV=false`（等距图贴球内壁水平镜像，需翻转 U 轴；垂直方向天然正确）。
+  方位偏移约 +42.5°（相机 yaw=0 时画面中心对应纹理经度 ≈42.5°），为无害的起始视角偏置，未处理。
+- **锁屏检测移除**：`NSWorkspace.isScreenLocked` 在当前 Swift 6.2 SDK 不可用，且锁屏只是省电优化，
+  移除后靠 `screensDidSleep/Wake` 覆盖休眠场景。
+- **离屏验证无法用视觉**：本环境读取图片返回 Unsupported，改用程序化像素分析（顶/底/中心颜色 + 方向标识条定位）。
+- **运行验证**：窗口已确认创建于 `desktopIconWindow` 层（-2147483603）；真实全景图渲染帧顶部为天空色、底部为地面色，
+  不同经度帧内容不同；进程 CPU 2.5%、RSS 304MB；系统日志无报错。
+- **截图验证未做**：`screencapture -l<windowID>` 需屏幕录制权限，终端未授权，返回 "could not create image from window"。
