@@ -299,6 +299,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private weak var toggleItem: NSMenuItem?
     private weak var darkDimItem: NSMenuItem?
+    private var settingsWindow: SettingsWindowController!
     private var lastStageManagerOn = false
     private var stageManagerTimer: Timer?
 
@@ -317,6 +318,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         checkStageManager()
         startStageManagerTimer()
 
+        settingsWindow = SettingsWindowController(app: self)
         setupMenu()
         setupNotifications()
     }
@@ -395,6 +397,10 @@ final class AppController: NSObject, NSApplicationDelegate {
         let login = NSMenuItem(title: "开机自启", action: #selector(toggleLoginItem(_:)), keyEquivalent: "")
         login.target = self
         menu.addItem(login)
+
+        let settings = NSMenuItem(title: "设置…", action: #selector(openSettings(_:)), keyEquivalent: ",")
+        settings.target = self
+        menu.addItem(settings)
 
         menu.addItem(.separator())
         let quit = NSMenuItem(title: "退出", action: #selector(quitApp(_:)), keyEquivalent: "q")
@@ -481,6 +487,21 @@ final class AppController: NSObject, NSApplicationDelegate {
         manager.applyDarkDim()
         refreshMenu()
     }
+
+    @objc private func openSettings(_ sender: Any?) {
+        settingsWindow.show()
+    }
+
+    // MARK: 设置窗口桥接（SettingsWindowController 调用）
+
+    func settingsApplyEnabled(_ on: Bool) { Prefs.enabled = on; manager.setEnabled(on); refreshMenu() }
+    func settingsApplySpeed(_ v: Double) { Prefs.speed = v; manager.applySpeed(); refreshMenu() }
+    func settingsApplyDirection(_ d: Int) { Prefs.direction = d; manager.applyDirection(); refreshMenu() }
+    func settingsApplyPitch(_ v: Double) { Prefs.pitchDeg = v; manager.applyPitch(); refreshMenu() }
+    func settingsApplyFov(_ v: Double) { Prefs.fov = v; manager.applyFov(); refreshMenu() }
+    func settingsApplyDarkDim(_ on: Bool) { Prefs.darkDim = on; manager.applyDarkDim(); refreshMenu() }
+    func settingsLoginItemEnabled() -> Bool { loginItemEnabled() }
+    func settingsSetLoginItem(_ on: Bool) { on ? enableLoginItem() : disableLoginItem(); refreshMenu() }
 
     @objc private func toggleLoginItem(_ sender: Any?) {
         if loginItemEnabled() { disableLoginItem() } else { enableLoginItem() }
@@ -597,6 +618,150 @@ final class AppController: NSObject, NSApplicationDelegate {
     @objc private func appearanceChanged(_ note: Notification) {
         manager.applyDarkDim()
     }
+}
+
+// MARK: - 设置窗口
+
+/// 设置窗口：把所有可调参数集中到可视化界面（滑块/下拉/开关），实时生效。
+final class SettingsWindowController: NSObject {
+    private weak var app: AppController?
+    private var window: NSWindow!
+    private var enabledCheck: NSButton!
+    private var speedSlider: NSSlider!
+    private var speedValue: NSTextField!
+    private var directionPopup: NSPopUpButton!
+    private var pitchSlider: NSSlider!
+    private var pitchValue: NSTextField!
+    private var fovSlider: NSSlider!
+    private var fovValue: NSTextField!
+    private var darkDimCheck: NSButton!
+    private var loginCheck: NSButton!
+
+    init(app: AppController) {
+        self.app = app
+        super.init()
+        buildWindow()
+    }
+
+    func show() {
+        syncFromPrefs()
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func buildWindow() {
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 430, height: 280),
+                          styleMask: [.titled, .closable],
+                          backing: .buffered, defer: false)
+        window.title = "全景壁纸设置"
+        window.isReleasedWhenClosed = false
+
+        enabledCheck = makeCheckbox(#selector(enabledChanged))
+        speedSlider = makeSlider(min: 0.5, max: 30, action: #selector(speedChanged))
+        speedValue = valueLabel("")
+        directionPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        directionPopup.addItems(withTitles: ["顺时针", "逆时针"])
+        directionPopup.target = self
+        directionPopup.action = #selector(directionChanged)
+        pitchSlider = makeSlider(min: -30, max: 20, action: #selector(pitchChanged))
+        pitchValue = valueLabel("")
+        fovSlider = makeSlider(min: 60, max: 120, action: #selector(fovChanged))
+        fovValue = valueLabel("")
+        darkDimCheck = makeCheckbox(#selector(darkDimChanged))
+        loginCheck = makeCheckbox(#selector(loginChanged))
+
+        let speedRow = NSStackView(views: [speedSlider, speedValue])
+        speedRow.orientation = .horizontal
+        speedRow.spacing = 8
+        let pitchRow = NSStackView(views: [pitchSlider, pitchValue])
+        pitchRow.orientation = .horizontal
+        pitchRow.spacing = 8
+        let fovRow = NSStackView(views: [fovSlider, fovValue])
+        fovRow.orientation = .horizontal
+        fovRow.spacing = 8
+
+        let grid = NSGridView(views: [
+            [makeLabel("壁纸"), enabledCheck],
+            [makeLabel("旋转速度"), speedRow],
+            [makeLabel("旋转方向"), directionPopup],
+            [makeLabel("垂直视角"), pitchRow],
+            [makeLabel("视野"), fovRow],
+            [makeLabel("深色模式变暗"), darkDimCheck],
+            [makeLabel("开机自启"), loginCheck],
+        ])
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        grid.rowSpacing = 10
+        grid.columnSpacing = 14
+
+        let content = window.contentView!
+        content.addSubview(grid)
+        NSLayoutConstraint.activate([
+            grid.topAnchor.constraint(equalTo: content.topAnchor, constant: 16),
+            grid.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
+            grid.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -16),
+            grid.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor, constant: -16),
+        ])
+    }
+
+    // MARK: 控件构建辅助
+
+    private func makeLabel(_ s: String) -> NSTextField { NSTextField(labelWithString: s) }
+
+    private func valueLabel(_ s: String) -> NSTextField {
+        let l = NSTextField(labelWithString: s)
+        l.alignment = .right
+        l.widthAnchor.constraint(greaterThanOrEqualToConstant: 56).isActive = true
+        return l
+    }
+
+    private func makeCheckbox(_ action: Selector) -> NSButton {
+        let b = NSButton(checkboxWithTitle: "", target: self, action: action)
+        return b
+    }
+
+    private func makeSlider(min: Double, max: Double, action: Selector) -> NSSlider {
+        let s = NSSlider(value: (min + max) / 2, minValue: min, maxValue: max, target: self, action: action)
+        s.isContinuous = true
+        s.widthAnchor.constraint(greaterThanOrEqualToConstant: 210).isActive = true
+        return s
+    }
+
+    // MARK: 从 Prefs 同步当前值
+
+    private func syncFromPrefs() {
+        enabledCheck.state = Prefs.enabled ? .on : .off
+        speedSlider.doubleValue = Prefs.speed
+        speedValue.stringValue = String(format: "%.1f°/s", Prefs.speed)
+        directionPopup.selectItem(at: Prefs.direction == 1 ? 0 : 1)
+        pitchSlider.doubleValue = Prefs.pitchDeg
+        pitchValue.stringValue = String(format: "%.0f°", Prefs.pitchDeg)
+        fovSlider.doubleValue = Prefs.fov
+        fovValue.stringValue = String(format: "%.0f°", Prefs.fov)
+        darkDimCheck.state = Prefs.darkDim ? .on : .off
+        loginCheck.state = (app?.settingsLoginItemEnabled() ?? false) ? .on : .off
+    }
+
+    // MARK: 动作（实时生效 + 更新菜单勾选）
+
+    @objc private func enabledChanged() { app?.settingsApplyEnabled(enabledCheck.state == .on) }
+    @objc private func speedChanged() {
+        app?.settingsApplySpeed(speedSlider.doubleValue)
+        speedValue.stringValue = String(format: "%.1f°/s", speedSlider.doubleValue)
+    }
+    @objc private func directionChanged() {
+        app?.settingsApplyDirection(directionPopup.indexOfSelectedItem == 0 ? 1 : -1)
+    }
+    @objc private func pitchChanged() {
+        app?.settingsApplyPitch(pitchSlider.doubleValue)
+        pitchValue.stringValue = String(format: "%.0f°", pitchSlider.doubleValue)
+    }
+    @objc private func fovChanged() {
+        app?.settingsApplyFov(fovSlider.doubleValue)
+        fovValue.stringValue = String(format: "%.0f°", fovSlider.doubleValue)
+    }
+    @objc private func darkDimChanged() { app?.settingsApplyDarkDim(darkDimCheck.state == .on) }
+    @objc private func loginChanged() { app?.settingsSetLoginItem(loginCheck.state == .on) }
 }
 
 // MARK: - 诊断：SIGUSR1 触发快照导出（kill -USR1 <pid> 后查看 /tmp/wallpaper_snapshot_*.png）
