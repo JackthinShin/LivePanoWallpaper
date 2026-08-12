@@ -29,6 +29,13 @@ enum Prefs {
         }
         set { UserDefaults.standard.set(newValue, forKey: enabledKey) }
     }
+
+    /// 台前调度（Stage Manager）是否开启。开启时系统在桌面层压一层全屏 Event Shield Window 挡住壁纸，
+    /// 需要把壁纸窗口提到更高层级才能显示（见 WallpaperManager.applyStageManagerMode）。
+    static var isStageManagerOn: Bool {
+        CFPreferencesGetAppBooleanValue("GloballyEnabled" as CFString,
+                                        "com.apple.WindowManager" as CFString, nil)
+    }
 }
 
 // MARK: - 壁纸窗口
@@ -38,6 +45,12 @@ final class WallpaperWindow: NSWindow {
     let pano: PanoScene
     let scnView: SCNView
 
+    /// 普通桌面层级：桌面图标层（静态壁纸之上）。
+    static let desktopIconLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)))
+    /// 台前调度开启时的层级：比桌面图标高 1 层，压在台前调度的 Event Shield Window 之上，
+    /// 让应用窗口周围露出的桌面区域显示全景而非原壁纸（代价：台前调度下桌面图标被壁纸盖住）。
+    static let stageManagerLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
+
     init?(screen: NSScreen, image: NSImage) {
         pano = PanoScene(image: image)
         let frame = screen.frame
@@ -45,7 +58,7 @@ final class WallpaperWindow: NSWindow {
 
         super.init(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
 
-        level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)))
+        level = WallpaperWindow.desktopIconLevel
         // 不用 canJoinAllSpaces：它会被 orderFrontRegardless 破坏「全空间关联」，导致窗口漂移到别的空间。
         // 改用「空间切换时重建窗口」来跟随当前空间（见 AppController.activeSpaceChanged）。
         collectionBehavior = [.stationary]
@@ -78,6 +91,11 @@ final class WallpaperWindow: NSWindow {
     func setPaused(_ paused: Bool) {
         scnView.isPlaying = !paused
     }
+
+    /// 台前调度开关切换窗口层级（见 WallpaperManager.applyStageManagerMode）。
+    func setStageManagerMode(_ enabled: Bool) {
+        level = enabled ? WallpaperWindow.stageManagerLevel : WallpaperWindow.desktopIconLevel
+    }
 }
 
 // MARK: - 壁纸窗口管理器
@@ -85,6 +103,7 @@ final class WallpaperWindow: NSWindow {
 final class WallpaperManager {
     private let image: NSImage
     private var windows: [WallpaperWindow] = []
+    private var stageManagerOn = false
 
     init(image: NSImage) {
         self.image = image
@@ -98,8 +117,12 @@ final class WallpaperManager {
                 NSLog("LivePanoWallpaper: 屏幕 %@ 建窗失败，跳过", screen.localizedName)
                 return nil
             }
+            w.setStageManagerMode(stageManagerOn)
             if Prefs.enabled { w.orderFrontRegardless() }
             return w
+        }
+        if windows.count != NSScreen.screens.count {
+            NSLog("LivePanoWallpaper: 窗口数 \(windows.count) != 屏幕数 \(NSScreen.screens.count)")
         }
     }
 
@@ -115,6 +138,23 @@ final class WallpaperManager {
 
     func applySpeed() {
         for w in windows { w.pano.speedDegPerSec = Prefs.speed }
+    }
+
+    /// 台前调度开关变化时调整所有窗口层级（开启时压到 Event Shield 之上，关闭时恢复）。
+    func applyStageManagerMode(_ enabled: Bool) {
+        stageManagerOn = enabled
+        for w in windows {
+            w.setStageManagerMode(enabled)
+            if Prefs.enabled { w.orderFrontRegardless() }
+        }
+    }
+
+    /// 调试钩子：用命令行 `defaults write com.livepano.wallpaper pano.debugLevel -int N` 覆盖窗口层级。
+    func applyDebugLevel(_ lvl: Int) {
+        for w in windows {
+            w.level = NSWindow.Level(rawValue: lvl)
+            if Prefs.enabled { w.orderFrontRegardless() }
+        }
     }
 
     /// 切换 App / 桌面空间后，macOS 可能把我们的窗口压到静态壁纸后面，
@@ -149,6 +189,8 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var manager: WallpaperManager!
     private var statusItem: NSStatusItem!
     private weak var toggleItem: NSMenuItem?
+    private var lastStageManagerOn = false
+    private var stageManagerTimer: Timer?
 
     func applicationDidFinishLaunching(_ note: Notification) {
         guard let url = resolveImageURL(), let image = loadDownscaledImage(url: url) else {
@@ -161,6 +203,8 @@ final class AppController: NSObject, NSApplicationDelegate {
         _signalManager = manager
         manager.rebuild()
         manager.applySpeed()
+        checkStageManager()
+        startStageManagerTimer()
 
         setupMenu()
         setupNotifications()
@@ -287,6 +331,34 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     private func disableLoginItem() {
         try? FileManager.default.removeItem(at: launchAgentURL)
+    }
+
+    // MARK: 台前调度适配
+
+    /// 每 2 秒轮询台前调度开关，开启时把壁纸提到 Event Shield 之上（见 WallpaperManager.applyStageManagerMode）。
+    private func startStageManagerTimer() {
+        let t = Timer(timeInterval: 2.0, repeats: true) { [weak self] _ in
+            self?.checkStageManager()
+        }
+        RunLoop.main.add(t, forMode: .common)
+        stageManagerTimer = t
+    }
+
+    private func checkStageManager() {
+        // 调试钩子：pano.debugLevel 存在时用它覆盖层级（用于探测台前调度 Event Shield 不跟随的层级）
+        if let lvl = UserDefaults.standard.object(forKey: "pano.debugLevel") as? Int {
+            manager.applyDebugLevel(lvl)
+            return
+        }
+        let on = Prefs.isStageManagerOn
+        if on != lastStageManagerOn {
+            lastStageManagerOn = on
+            NSLog("LivePanoWallpaper: 台前调度状态变化 → \(on)")
+            manager.applyStageManagerMode(on)
+        } else if on {
+            // 台前调度保持开启时，Event Shield 可能不断置前，周期性把壁纸压回同层最前
+            manager.reassert()
+        }
     }
 
     // MARK: 通知与省电
