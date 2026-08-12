@@ -111,7 +111,13 @@ final class WallpaperManager {
 
     /// 按当前屏幕列表重建窗口（启动时、屏幕增删/分辨率变化时调用）。
     func rebuild() {
-        windows.forEach { $0.orderOut(nil); $0.close() }
+        NSLog("LivePanoWallpaper: rebuild 触发，现有窗口 WID=\(windows.map { $0.windowNumber })")
+        for w in windows {
+            let n = w.windowNumber
+            w.orderOut(nil)
+            w.close()
+            NSLog("LivePanoWallpaper:   已关闭 WID=\(n)")
+        }
         windows = NSScreen.screens.compactMap { screen in
             guard let w = WallpaperWindow(screen: screen, image: image) else {
                 NSLog("LivePanoWallpaper: 屏幕 %@ 建窗失败，跳过", screen.localizedName)
@@ -121,9 +127,7 @@ final class WallpaperManager {
             if Prefs.enabled { w.orderFrontRegardless() }
             return w
         }
-        if windows.count != NSScreen.screens.count {
-            NSLog("LivePanoWallpaper: 窗口数 \(windows.count) != 屏幕数 \(NSScreen.screens.count)")
-        }
+        NSLog("LivePanoWallpaper: rebuild 完成，新窗口 WID=\(windows.map { $0.windowNumber }) 屏幕数=\(NSScreen.screens.count)")
     }
 
     func setEnabled(_ on: Bool) {
@@ -383,10 +387,12 @@ final class AppController: NSObject, NSApplicationDelegate {
     @objc private func activeAppChanged(_ note: Notification) { manager.reassert() }
     /// 切换空间时重建窗口，让它跟随到当前空间（窗口不设 canJoinAllSpaces，只能这样跟随）。
     @objc private func activeSpaceChanged(_ note: Notification) {
+        NSLog("LivePanoWallpaper: activeSpaceChanged")
         manager.rebuild()
         manager.applySpeed()
     }
     @objc private func screenParamsChanged() {
+        NSLog("LivePanoWallpaper: screenParamsChanged")
         manager.rebuild()
         manager.applySpeed()
     }

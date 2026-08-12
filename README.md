@@ -5,6 +5,7 @@ macOS 实时动效壁纸：把 360° 等距柱状全景图渲染成球面场景�
 - 原生 Swift + AppKit + SceneKit，无第三方依赖
 - 菜单栏小工具控制（无 Dock 图标）
 - 窗口位于桌面图标之下、静态壁纸之上；鼠标事件穿透，不影响任何操作
+- 台前调度（Stage Manager）开启时自动把窗口提到桌面图标之上，让应用窗口周围露出全景
 
 ## 使用
 
@@ -41,6 +42,22 @@ open build/LivePanoWallpaper.app   # 启动
 - 30fps 渲染（慢速旋转无需 60fps）
 - 显示器休眠（`screensDidSleep`）暂停渲染，唤醒自动恢复
 - 屏幕增删/分辨率变化自动重建窗口（多屏支持）
+
+## 台前调度（Stage Manager）
+
+开启台前调度后，系统（WindowManager）会在桌面层创建全屏 **Event Shield Window** 盖住自定义壁纸，
+导致应用窗口周围露出的桌面区域显示原壁纸。程序每 2 秒轮询台前调度开关自动适配：
+
+- **开启**：壁纸窗口提到 `desktopIcon+1` 层（-2147483602）并周期性置前，压在 Event Shield 之上
+- **关闭**：恢复桌面图标层（-2147483603），桌面图标正常
+
+代价：台前调度开启时桌面图标会被壁纸盖住（台前调度是应用优先模式，可接受）。
+
+## 诊断工具
+
+- `kill -USR1 <pid>`：把当前渲染帧导出到 `/tmp/wallpaper_snapshot_*.png`（验证渲染内容）
+- `defaults write com.livepano.wallpaper pano.debugLevel -int -2147483600`：临时覆盖窗口层级
+  （探测台前调度 Event Shield 跟随范围用；`defaults delete com.livepano.wallpaper pano.debugLevel` 恢复）
 
 ## 换图
 
