@@ -47,6 +47,8 @@ final class WallpaperWindow: NSWindow {
         level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)))
         collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         ignoresMouseEvents = true      // 点击穿透，不挡图标和窗口
+        hidesOnDeactivate = false
+        isMovable = false
         isOpaque = true
         backgroundColor = .black
         isReleasedWhenClosed = false
@@ -111,6 +113,14 @@ final class WallpaperManager {
     func applySpeed() {
         for w in windows { w.pano.speedDegPerSec = Prefs.speed }
     }
+
+    /// 切换 App / 桌面空间后，macOS 可能把我们的窗口压到静态壁纸后面，
+    /// 需要在可见窗口上重新 orderFrontRegardless 置前。
+    func reassert() {
+        for w in windows where w.isVisible {
+            w.orderFrontRegardless()
+        }
+    }
 }
 
 // MARK: - 应用控制器
@@ -119,6 +129,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var manager: WallpaperManager!
     private var statusItem: NSStatusItem!
     private weak var toggleItem: NSMenuItem?
+    private var reassertTimer: Timer?
 
     func applicationDidFinishLaunching(_ note: Notification) {
         guard let url = resolveImageURL(), let image = loadDownscaledImage(url: url) else {
@@ -133,9 +144,14 @@ final class AppController: NSObject, NSApplicationDelegate {
 
         setupMenu()
         setupNotifications()
+        startReassertTimer()
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
+
+    func applicationWillTerminate(_ note: Notification) {
+        reassertTimer?.invalidate()
+    }
 
     // MARK: 菜单栏
 
@@ -266,6 +282,10 @@ final class AppController: NSObject, NSApplicationDelegate {
                        name: NSWorkspace.screensDidSleepNotification, object: nil)
         nc.addObserver(self, selector: #selector(screensDidWake),
                        name: NSWorkspace.screensDidWakeNotification, object: nil)
+        nc.addObserver(self, selector: #selector(activeAppChanged),
+                       name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        nc.addObserver(self, selector: #selector(activeSpaceChanged),
+                       name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self,
             selector: #selector(screenParamsChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -273,9 +293,22 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     @objc private func screensDidSleep() { manager.setPaused(true) }
     @objc private func screensDidWake() { manager.setPaused(false) }
+    @objc private func activeAppChanged(_ note: Notification) { manager.reassert() }
+    @objc private func activeSpaceChanged(_ note: Notification) { manager.reassert() }
     @objc private func screenParamsChanged() {
         manager.rebuild()
         manager.applySpeed()
+    }
+
+    /// 保险：即使某些事件没被上面的通知捕获，也每 2 秒置前一次。
+    /// orderFrontRegardless 开销极小，仅对可见窗口操作。
+    private func startReassertTimer() {
+        let t = Timer(timeInterval: 2.0, repeats: true) { [weak self] _ in
+            self?.manager.reassert()
+        }
+        t.tolerance = 1.0
+        RunLoop.main.add(t, forMode: .common)
+        reassertTimer = t
     }
 }
 
