@@ -13,6 +13,9 @@ final class PanoScene: NSObject, SCNSceneRendererDelegate {
     /// 旋转速度，单位：度/秒。
     var speedDegPerSec: Double = 6
 
+    /// 旋转方向：1 = 顺时针（默认），-1 = 逆时针。
+    var direction: Double = 1
+
     private var lastFrameTime: TimeInterval?
 
     /// 贴图方向修正开关。等距图贴球内壁常出现水平镜像/上下颠倒，
@@ -61,12 +64,22 @@ final class PanoScene: NSObject, SCNSceneRendererDelegate {
         if dt > 0.5 { return }
         if dt <= 0 { return }
 
-        let rad = CGFloat(speedDegPerSec * dt) * .pi / 180
+        let rad = CGFloat(speedDegPerSec * direction * dt) * .pi / 180
         cameraNode.eulerAngles.y += rad
     }
 
     /// 把相机经度设为固定值（供离屏预览测试用）。
     func setLongitude(_ degrees: Double) {
         cameraNode.eulerAngles.y = CGFloat(degrees) * .pi / 180
+    }
+
+    /// 垂直视角（俯仰角，负值向下俯视）。只改 x 分量，不影响水平旋转的 y 分量。
+    func setPitchDeg(_ degrees: Double) {
+        cameraNode.eulerAngles.x = CGFloat(degrees) * .pi / 180
+    }
+
+    /// 视野（FOV，值越大越广角）。
+    func setFov(_ fov: CGFloat) {
+        cameraNode.camera?.fieldOfView = fov
     }
 }

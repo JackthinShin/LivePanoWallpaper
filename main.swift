@@ -30,6 +30,42 @@ enum Prefs {
         set { UserDefaults.standard.set(newValue, forKey: enabledKey) }
     }
 
+    // MARK: 扩展配置（菜单栏可调）
+
+    private static let directionKey = "pano.direction"   // 1 顺时针 / -1 逆时针
+    private static let pitchKey = "pano.pitch"           // 俯仰角（度，负=下俯）
+    private static let fovKey = "pano.fov"               // 视野（度）
+    private static let darkDimKey = "pano.darkDim"       // 深色模式自动变暗
+
+    static let pitchOptions: [(title: String, value: Double)] = [
+        ("平视 (0°)", 0), ("微俯 (-6°)", -6), ("俯视 (-15°)", -15),
+    ]
+    static let fovOptions: [(title: String, value: Double)] = [
+        ("标准 (85°)", 85), ("广角 (100°)", 100), ("超广 (115°)", 115),
+    ]
+
+    static var direction: Int {
+        get { UserDefaults.standard.object(forKey: directionKey) as? Int ?? 1 }
+        set { UserDefaults.standard.set(newValue, forKey: directionKey) }
+    }
+    static var pitchDeg: Double {
+        get { UserDefaults.standard.object(forKey: pitchKey) as? Double ?? -6 }
+        set { UserDefaults.standard.set(newValue, forKey: pitchKey) }
+    }
+    static var fov: Double {
+        get { UserDefaults.standard.object(forKey: fovKey) as? Double ?? 85 }
+        set { UserDefaults.standard.set(newValue, forKey: fovKey) }
+    }
+    static var darkDim: Bool {
+        get { UserDefaults.standard.object(forKey: darkDimKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: darkDimKey) }
+    }
+
+    /// 系统当前是否深色模式（用于深色模式自动变暗）。
+    static var isDarkMode: Bool {
+        NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    }
+
     /// 台前调度（Stage Manager）是否开启。开启时系统在桌面层压一层全屏 Event Shield Window 挡住壁纸，
     /// 需要把壁纸窗口提到更高层级才能显示（见 WallpaperManager.applyStageManagerMode）。
     static var isStageManagerOn: Bool {
@@ -44,6 +80,7 @@ enum Prefs {
 final class WallpaperWindow: NSWindow {
     let pano: PanoScene
     let scnView: SCNView
+    let dimView: NSView
 
     /// 普通桌面层级：桌面图标层（静态壁纸之上）。
     static let desktopIconLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)))
@@ -55,6 +92,13 @@ final class WallpaperWindow: NSWindow {
         pano = PanoScene(image: image)
         let frame = screen.frame
         scnView = SCNView(frame: NSRect(origin: .zero, size: frame.size))
+
+        // 深色模式变暗遮罩：深色系统下盖一层半透明黑，壁纸不刺眼（窗口本身鼠标穿透，遮罩不挡操作）
+        dimView = NSView(frame: NSRect(origin: .zero, size: frame.size))
+        dimView.wantsLayer = true
+        dimView.autoresizingMask = [.width, .height]
+        dimView.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.25).cgColor
+        dimView.isHidden = true
 
         super.init(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
 
@@ -83,6 +127,12 @@ final class WallpaperWindow: NSWindow {
         scnView.isPlaying = true
         scnView.loops = true
         content.addSubview(scnView)
+        content.addSubview(dimView, positioned: .above, relativeTo: scnView)
+
+        // 应用用户扩展配置（启动/重建后恢复）
+        pano.direction = Double(Prefs.direction)
+        pano.setPitchDeg(Prefs.pitchDeg)
+        pano.setFov(CGFloat(Prefs.fov))
     }
 
     override var canBecomeKey: Bool { false }
@@ -95,6 +145,11 @@ final class WallpaperWindow: NSWindow {
     /// 台前调度开关切换窗口层级（见 WallpaperManager.applyStageManagerMode）。
     func setStageManagerMode(_ enabled: Bool) {
         level = enabled ? WallpaperWindow.stageManagerLevel : WallpaperWindow.desktopIconLevel
+    }
+
+    /// 深色模式自动变暗：系统为深色且启用时显示遮罩。
+    func applyDarkMode(_ dark: Bool, dimEnabled: Bool) {
+        dimView.isHidden = !(dimEnabled && dark)
     }
 }
 
@@ -124,6 +179,7 @@ final class WallpaperManager {
                 return nil
             }
             w.setStageManagerMode(stageManagerOn)
+            w.applyDarkMode(Prefs.isDarkMode, dimEnabled: Prefs.darkDim)
             if Prefs.enabled { w.orderFrontRegardless() }
             return w
         }
@@ -142,6 +198,24 @@ final class WallpaperManager {
 
     func applySpeed() {
         for w in windows { w.pano.speedDegPerSec = Prefs.speed }
+    }
+
+    func applyDirection() {
+        for w in windows { w.pano.direction = Double(Prefs.direction) }
+    }
+
+    func applyPitch() {
+        for w in windows { w.pano.setPitchDeg(Prefs.pitchDeg) }
+    }
+
+    func applyFov() {
+        for w in windows { w.pano.setFov(CGFloat(Prefs.fov)) }
+    }
+
+    /// 深色模式自动变暗：按当前系统深浅色 + 用户开关更新所有窗口遮罩。
+    func applyDarkDim() {
+        let dark = Prefs.isDarkMode
+        for w in windows { w.applyDarkMode(dark, dimEnabled: Prefs.darkDim) }
     }
 
     /// 台前调度开关变化时调整所有窗口层级（开启时压到 Event Shield 之上，关闭时恢复）。
@@ -193,6 +267,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var manager: WallpaperManager!
     private var statusItem: NSStatusItem!
     private weak var toggleItem: NSMenuItem?
+    private weak var darkDimItem: NSMenuItem?
     private var lastStageManagerOn = false
     private var stageManagerTimer: Timer?
 
@@ -207,6 +282,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         _signalManager = manager
         manager.rebuild()
         manager.applySpeed()
+        manager.applyDarkDim()   // 应用深色模式遮罩初始状态
         checkStageManager()
         startStageManagerTimer()
 
@@ -247,6 +323,44 @@ final class AppController: NSObject, NSApplicationDelegate {
         speedTitle.submenu = speedMenu
         menu.addItem(speedTitle)
 
+        let dirTitle = NSMenuItem(title: "旋转方向", action: nil, keyEquivalent: "")
+        let dirMenu = NSMenu()
+        for (t, v) in [("顺时针", 1), ("逆时针", -1)] {
+            let it = NSMenuItem(title: t, action: #selector(chooseDirection(_:)), keyEquivalent: "")
+            it.target = self
+            it.representedObject = v
+            dirMenu.addItem(it)
+        }
+        dirTitle.submenu = dirMenu
+        menu.addItem(dirTitle)
+
+        let pitchTitle = NSMenuItem(title: "垂直视角", action: nil, keyEquivalent: "")
+        let pitchMenu = NSMenu()
+        for (t, v) in Prefs.pitchOptions {
+            let it = NSMenuItem(title: t, action: #selector(choosePitch(_:)), keyEquivalent: "")
+            it.target = self
+            it.representedObject = v
+            pitchMenu.addItem(it)
+        }
+        pitchTitle.submenu = pitchMenu
+        menu.addItem(pitchTitle)
+
+        let fovTitle = NSMenuItem(title: "视野", action: nil, keyEquivalent: "")
+        let fovMenu = NSMenu()
+        for (t, v) in Prefs.fovOptions {
+            let it = NSMenuItem(title: t, action: #selector(chooseFov(_:)), keyEquivalent: "")
+            it.target = self
+            it.representedObject = v
+            fovMenu.addItem(it)
+        }
+        fovTitle.submenu = fovMenu
+        menu.addItem(fovTitle)
+
+        let darkDim = NSMenuItem(title: "深色模式变暗", action: #selector(toggleDarkDim(_:)), keyEquivalent: "")
+        darkDim.target = self
+        menu.addItem(darkDim)
+        darkDimItem = darkDim
+
         let login = NSMenuItem(title: "开机自启", action: #selector(toggleLoginItem(_:)), keyEquivalent: "")
         login.target = self
         menu.addItem(login)
@@ -263,17 +377,31 @@ final class AppController: NSObject, NSApplicationDelegate {
     private func refreshMenu() {
         toggleItem?.title = Prefs.enabled ? "暂停壁纸" : "启用壁纸"
         toggleItem?.state = Prefs.enabled ? .off : .on
+        darkDimItem?.state = Prefs.darkDim ? .on : .off
 
-        if let speedMenu = statusItem.menu?.items.first(where: { $0.submenu != nil })?.submenu {
-            for it in speedMenu.items {
-                if let v = it.representedObject as? Double {
-                    it.state = (abs(Prefs.speed - v) < 0.001) ? .on : .off
+        guard let menu = statusItem.menu else { return }
+        for item in menu.items {
+            // 单选子菜单统一按 representedObject 匹配勾选
+            if let sub = item.submenu {
+                for it in sub.items {
+                    guard let v = it.representedObject else { continue }
+                    if let d = v as? Double {
+                        let matches: Bool
+                        switch item.title {
+                        case "旋转速度": matches = abs(Prefs.speed - d) < 0.001
+                        case "垂直视角": matches = Prefs.pitchDeg == d
+                        case "视野":     matches = abs(Prefs.fov - d) < 0.001
+                        default:         continue
+                        }
+                        it.state = matches ? .on : .off
+                    } else if let i = v as? Int, item.title == "旋转方向" {
+                        it.state = (Prefs.direction == i) ? .on : .off
+                    }
                 }
             }
-        }
-
-        if let loginItem = statusItem.menu?.items.first(where: { $0.title == "开机自启" }) {
-            loginItem.state = loginItemEnabled() ? .on : .off
+            if item.title == "开机自启" {
+                item.state = loginItemEnabled() ? .on : .off
+            }
         }
     }
 
@@ -291,6 +419,36 @@ final class AppController: NSObject, NSApplicationDelegate {
             manager.applySpeed()
             refreshMenu()
         }
+    }
+
+    @objc private func chooseDirection(_ sender: NSMenuItem) {
+        if let v = sender.representedObject as? Int {
+            Prefs.direction = v
+            manager.applyDirection()
+            refreshMenu()
+        }
+    }
+
+    @objc private func choosePitch(_ sender: NSMenuItem) {
+        if let v = sender.representedObject as? Double {
+            Prefs.pitchDeg = v
+            manager.applyPitch()
+            refreshMenu()
+        }
+    }
+
+    @objc private func chooseFov(_ sender: NSMenuItem) {
+        if let v = sender.representedObject as? Double {
+            Prefs.fov = v
+            manager.applyFov()
+            refreshMenu()
+        }
+    }
+
+    @objc private func toggleDarkDim(_ sender: Any?) {
+        Prefs.darkDim.toggle()
+        manager.applyDarkDim()
+        refreshMenu()
     }
 
     @objc private func toggleLoginItem(_ sender: Any?) {
@@ -380,6 +538,10 @@ final class AppController: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(self,
             selector: #selector(screenParamsChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        // 系统深浅色切换（深色模式变暗用）
+        DistributedNotificationCenter.default().addObserver(self,
+            selector: #selector(appearanceChanged(_:)),
+            name: Notification.Name("AppleInterfaceThemeChangedNotification"), object: nil)
     }
 
     @objc private func screensDidSleep() { manager.setPaused(true) }
@@ -395,6 +557,11 @@ final class AppController: NSObject, NSApplicationDelegate {
         NSLog("LivePanoWallpaper: screenParamsChanged")
         manager.rebuild()
         manager.applySpeed()
+    }
+
+    /// 系统深浅色切换：深色模式变暗开关开启时更新遮罩。
+    @objc private func appearanceChanged(_ note: Notification) {
+        manager.applyDarkDim()
     }
 }
 
