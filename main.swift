@@ -45,7 +45,9 @@ final class WallpaperWindow: NSWindow {
         super.init(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
 
         level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)))
-        collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        // 不用 canJoinAllSpaces：它会被 orderFrontRegardless 破坏「全空间关联」，导致窗口漂移到别的空间。
+        // 改用「空间切换时重建窗口」来跟随当前空间（见 AppController.activeSpaceChanged）。
+        collectionBehavior = [.stationary]
         ignoresMouseEvents = true      // 点击穿透，不挡图标和窗口
         hidesOnDeactivate = false
         isMovable = false
@@ -129,7 +131,6 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var manager: WallpaperManager!
     private var statusItem: NSStatusItem!
     private weak var toggleItem: NSMenuItem?
-    private var reassertTimer: Timer?
 
     func applicationDidFinishLaunching(_ note: Notification) {
         guard let url = resolveImageURL(), let image = loadDownscaledImage(url: url) else {
@@ -144,14 +145,9 @@ final class AppController: NSObject, NSApplicationDelegate {
 
         setupMenu()
         setupNotifications()
-        startReassertTimer()
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
-
-    func applicationWillTerminate(_ note: Notification) {
-        reassertTimer?.invalidate()
-    }
 
     // MARK: 菜单栏
 
@@ -294,21 +290,14 @@ final class AppController: NSObject, NSApplicationDelegate {
     @objc private func screensDidSleep() { manager.setPaused(true) }
     @objc private func screensDidWake() { manager.setPaused(false) }
     @objc private func activeAppChanged(_ note: Notification) { manager.reassert() }
-    @objc private func activeSpaceChanged(_ note: Notification) { manager.reassert() }
-    @objc private func screenParamsChanged() {
+    /// 切换空间时重建窗口，让它跟随到当前空间（窗口不设 canJoinAllSpaces，只能这样跟随）。
+    @objc private func activeSpaceChanged(_ note: Notification) {
         manager.rebuild()
         manager.applySpeed()
     }
-
-    /// 保险：即使某些事件没被上面的通知捕获，也每 2 秒置前一次。
-    /// orderFrontRegardless 开销极小，仅对可见窗口操作。
-    private func startReassertTimer() {
-        let t = Timer(timeInterval: 2.0, repeats: true) { [weak self] _ in
-            self?.manager.reassert()
-        }
-        t.tolerance = 1.0
-        RunLoop.main.add(t, forMode: .common)
-        reassertTimer = t
+    @objc private func screenParamsChanged() {
+        manager.rebuild()
+        manager.applySpeed()
     }
 }
 
