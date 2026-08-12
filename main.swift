@@ -1,5 +1,6 @@
 import AppKit
 import SceneKit
+import CoreGraphics
 import Darwin
 
 // MARK: - 偏好设置
@@ -85,8 +86,10 @@ final class WallpaperWindow: NSWindow {
     /// 普通桌面层级：桌面图标层（静态壁纸之上）。
     static let desktopIconLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)))
     /// 台前调度开启时的层级：比桌面图标高 1 层，压在台前调度的 Event Shield Window 之上，
-    /// 让应用窗口周围露出的桌面区域显示全景而非原壁纸（代价：台前调度下桌面图标被壁纸盖住）。
+    /// 让应用窗口周围露出的桌面区域显示全景而非原壁纸（代价：同层会盖住桌面图标，见 desktopWindowLevel）。
     static let stageManagerLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
+    /// 静态壁纸层（桌面图标之下、静态壁纸图片之上）。台前调度开启且当前为纯桌面空间时使用，让图标可见。
+    static let desktopWindowLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)))
 
     init?(screen: NSScreen, image: NSImage) {
         pano = PanoScene(image: image)
@@ -142,11 +145,6 @@ final class WallpaperWindow: NSWindow {
         scnView.isPlaying = !paused
     }
 
-    /// 台前调度开关切换窗口层级（见 WallpaperManager.applyStageManagerMode）。
-    func setStageManagerMode(_ enabled: Bool) {
-        level = enabled ? WallpaperWindow.stageManagerLevel : WallpaperWindow.desktopIconLevel
-    }
-
     /// 深色模式自动变暗：系统为深色且启用时显示遮罩。
     func applyDarkMode(_ dark: Bool, dimEnabled: Bool) {
         dimView.isHidden = !(dimEnabled && dark)
@@ -178,11 +176,10 @@ final class WallpaperManager {
                 NSLog("LivePanoWallpaper: 屏幕 %@ 建窗失败，跳过", screen.localizedName)
                 return nil
             }
-            w.setStageManagerMode(stageManagerOn)
             w.applyDarkMode(Prefs.isDarkMode, dimEnabled: Prefs.darkDim)
-            if Prefs.enabled { w.orderFrontRegardless() }
             return w
         }
+        applyWallpaperLevel()
         NSLog("LivePanoWallpaper: rebuild 完成，新窗口 WID=\(windows.map { $0.windowNumber }) 屏幕数=\(NSScreen.screens.count)")
     }
 
@@ -218,13 +215,47 @@ final class WallpaperManager {
         for w in windows { w.applyDarkMode(dark, dimEnabled: Prefs.darkDim) }
     }
 
-    /// 台前调度开关变化时调整所有窗口层级（开启时压到 Event Shield 之上，关闭时恢复）。
+    /// 台前调度开关变化时调整所有窗口层级（开启/关闭都统一走 applyWallpaperLevel）。
     func applyStageManagerMode(_ enabled: Bool) {
         stageManagerOn = enabled
+        applyWallpaperLevel()
+    }
+
+    /// 按当前状态计算并应用窗口层级：
+    /// - 台前调度关闭：桌面图标层（图标之上、静态壁纸之上）
+    /// - 台前调度开启且当前空间有应用窗口：桌面图标层 +1（压过 Event Shield，窗口周围显示全景）
+    /// - 台前调度开启且当前为纯桌面空间：静态壁纸层（图标之下，让桌面图标可见）
+    func applyWallpaperLevel() {
+        let lvl: NSWindow.Level
+        if stageManagerOn {
+            lvl = currentSpaceHasAppWindow()
+                ? WallpaperWindow.stageManagerLevel
+                : WallpaperWindow.desktopWindowLevel
+        } else {
+            lvl = WallpaperWindow.desktopIconLevel
+        }
         for w in windows {
-            w.setStageManagerMode(enabled)
+            w.level = lvl
             if Prefs.enabled { w.orderFrontRegardless() }
         }
+    }
+
+    /// 当前空间是否有「内容级」应用窗口。
+    /// 台前调度下侧栏的应用缩略图（~130x150）也是 layer 0 且 onscreen，不能用「有无 layer 0 窗口」判断；
+    /// 用「存在尺寸足够大的窗口」区分：缩略图都小于 250px，当前空间的内容窗口远大于此。
+    /// 无大窗口 = 纯桌面空间（此时降层让桌面图标可见）。
+    private func currentSpaceHasAppWindow() -> Bool {
+        guard let wl = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return false
+        }
+        for w in wl where (w["kCGWindowLayer"] as? Int ?? 0) == 0 {
+            if let b = w["kCGWindowBounds"] as? [String: Any],
+               (b["Width"] as? Double ?? 0) > 250,
+               (b["Height"] as? Double ?? 0) > 250 {
+                return true
+            }
+        }
+        return false
     }
 
     /// 调试钩子：用命令行 `defaults write com.livepano.wallpaper pano.debugLevel -int N` 覆盖窗口层级。
@@ -497,9 +528,9 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     // MARK: 台前调度适配
 
-    /// 每 2 秒轮询台前调度开关，开启时把壁纸提到 Event Shield 之上（见 WallpaperManager.applyStageManagerMode）。
+    /// 每秒轮询台前调度开关 + 当前空间状态，动态调整壁纸层级（见 WallpaperManager.applyWallpaperLevel）。
     private func startStageManagerTimer() {
-        let t = Timer(timeInterval: 2.0, repeats: true) { [weak self] _ in
+        let t = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
             self?.checkStageManager()
         }
         RunLoop.main.add(t, forMode: .common)
@@ -518,7 +549,10 @@ final class AppController: NSObject, NSApplicationDelegate {
             NSLog("LivePanoWallpaper: 台前调度状态变化 → \(on)")
             manager.applyStageManagerMode(on)
         } else if on {
-            // 台前调度保持开启时，Event Shield 可能不断置前，周期性把壁纸压回同层最前
+            // 台前调度保持开启时：每秒按「当前空间是否有内容级应用窗口」调整层级
+            //（有窗口 → 提升盖 Event Shield，窗口周围显示全景；纯桌面 → 降到图标之下让图标可见）
+            // 并周期性置前（Event Shield 可能不断置前，把壁纸压回同层最前）
+            manager.applyWallpaperLevel()
             manager.reassert()
         }
     }
