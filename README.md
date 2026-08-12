@@ -3,11 +3,53 @@
 macOS 实时动效壁纸：把 360° 等距柱状全景图渲染成球面场景，在桌面后台缓慢自动旋转。
 
 - 原生 Swift + AppKit + SceneKit，无第三方依赖
-- 菜单栏小工具控制（无 Dock 图标）
-- 窗口位于桌面图标之下、静态壁纸之上；鼠标事件穿透，不影响任何操作
-- 台前调度（Stage Manager）开启时自动把窗口提到桌面图标之上，让应用窗口周围露出全景
+- **推荐方案：系统「屏保作为壁纸」**（`screensaver/`）—— 渲染到真实壁纸层，台前调度的 Event Shield 也盖不住，画面正确（球面投影）且 60fps 流畅
+- 窗口方案（`main.swift`）已存档：macOS 26 台前调度会创建 Event Shield Window 盖住自定义壁纸窗口，该机制已不可靠
 
-## 使用
+## 屏保方案（推荐）
+
+把全景做成系统屏幕保护程序，再通过 macOS 26 的「屏保作为壁纸」机制渲染到真实壁纸层。
+
+```bash
+cd screensaver
+./build_screensaver.sh --install   # 编译 + 安装到 ~/Library/Screen Savers/
+```
+
+macOS 26 已移除「使用屏幕保护程序作为墙纸」UI 开关，需要直接改壁纸库 Index.plist 启用：
+`~/Library/Application Support/com.apple.wallpaper/Store/Index.plist` 中 Desktop 配置的
+provider 改为 `com.apple.wallpaper.choice.screen-saver`，Configuration 指向屏保 bundle：
+
+```xml
+<dict>
+  <key>module</key>
+  <dict>
+    <key>relative</key>
+    <string>file:///Users/<你>/Library/Screen%20Savers/PanoScreenSaver.saver</string>
+  </dict>
+</dict>
+```
+
+改完后重启 WallpaperAgent / 屏保进程即生效（`killall WallpaperAgent legacyScreenSaver`）。
+
+### 参数配置（改 `defaults` 实时生效，无需重启）
+
+| 命令 | 说明 |
+|---|---|
+| `defaults write com.livepano.screensaver speed 10` | 旋转速度 度/秒（默认 6） |
+| `defaults write com.livepano.screensaver direction -1` | 方向：`>=0` 顺时针，`<0` 逆时针（默认 1） |
+| `defaults write com.livepano.screensaver pitchDeg -15` | 垂直视角：负值向下俯视（默认 -6） |
+| `defaults write com.livepano.screensaver fov 100` | 视野 度（默认 85，广角 100） |
+
+屏保每 0.5s 轮询 defaults，改完立即生效。
+
+### 屏保源码
+
+| 文件 | 职责 |
+|---|---|
+| `screensaver/PanoScreenSaverView.swift` | `ScreenSaverView` 子类：加载全景图（8192 降采样，保清晰度）、SCNView 球面渲染 60fps、defaults 轮询 |
+| `screensaver/build_screensaver.sh` | 编译（MH_BUNDLE + dynamic_lookup）→ 复制 `Assets/pano.jpg` → 签名 → 安装 |
+
+## 窗口方案（存档）
 
 ```bash
 ./build.sh          # 编译打包 build/LivePanoWallpaper.app
@@ -50,6 +92,9 @@ open build/LivePanoWallpaper.app   # 启动
 - 屏幕增删/分辨率变化自动重建窗口（多屏支持）
 
 ## 台前调度（Stage Manager）
+
+> 以下为窗口方案的适配说明。**屏保方案（推荐）无此问题**——系统不遮挡自己的壁纸内容，
+> 台前调度 Event Shield 不会盖住真实壁纸层。
 
 开启台前调度后，系统（WindowManager）会在桌面层创建全屏 **Event Shield Window** 盖住自定义壁纸，
 导致应用窗口周围露出的桌面区域显示原壁纸。程序每秒轮询台前调度开关 + 当前空间状态自动适配：
