@@ -407,7 +407,7 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     private func refreshMenu() {
         toggleItem?.title = Prefs.enabled ? "暂停壁纸" : "启用壁纸"
-        toggleItem?.state = Prefs.enabled ? .on : .off   // 打勾 = 壁纸正在运行
+        // 不用勾选：文字标题本身就是当前动作/状态，勾选反而造成「点击后反而打勾」的困惑
         darkDimItem?.state = Prefs.darkDim ? .on : .off
 
         guard let menu = statusItem.menu else { return }
