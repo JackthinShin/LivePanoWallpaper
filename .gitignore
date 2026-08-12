@@ -1,2 +1,12 @@
+# 构建产物
 build/
+
+# macOS
 .DS_Store
+
+# 用户的个人全景图（40MB 级大图，不进版本库；发布时通过 Release 附带的 zip 分发）
+screensaver/Assets/pano.jpg
+
+# Python 缓存
+__pycache__/
+*.pyc

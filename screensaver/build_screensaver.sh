@@ -4,7 +4,6 @@
 set -euo pipefail
 
 cd "$(dirname "$0")"
-ROOT="$(cd .. && pwd)"
 BUNDLE="build/PanoScreenSaver.saver"
 OUT_DIR="$HOME/Library/Screen Savers/PanoScreenSaver.saver"
 
@@ -21,15 +20,20 @@ swiftc \
     -module-name PanoScreenSaver \
     -framework AppKit -framework SceneKit -framework ScreenSaver -framework ImageIO -framework Metal \
     -o "$BUNDLE/Contents/MacOS/PanoScreenSaver" \
-    "$ROOT/PanoScene.swift" \
+    PanoScene.swift \
     PanoScreenSaverView.swift
 
 echo "=== 2. 复制全景图到 Resources ==="
-if [ -f "$ROOT/Assets/pano.jpg" ]; then
-    cp "$ROOT/Assets/pano.jpg" "$BUNDLE/Contents/Resources/"
-    echo "已复制 Assets/pano.jpg"
+# 优先用用户自己的全景图 pano.jpg（已在 .gitignore 忽略，不进版本库）；
+# 没有则用仓库内置演示图 demo_pano.jpg，保证克隆仓库也能直接出图。
+if [ -f "Assets/pano.jpg" ]; then
+    cp "Assets/pano.jpg" "$BUNDLE/Contents/Resources/pano.jpg"
+    echo "已使用用户全景图 Assets/pano.jpg"
+elif [ -f "Assets/demo_pano.jpg" ]; then
+    cp "Assets/demo_pano.jpg" "$BUNDLE/Contents/Resources/pano.jpg"
+    echo "未找到 pano.jpg，使用内置演示图 demo_pano.jpg（换图方法见 README）"
 else
-    echo "警告: 未找到 Assets/pano.jpg，屏保将用兜底图"
+    echo "警告: 未找到任何全景图，屏保将用兜底渐变图"
 fi
 
 echo "=== 3. 写 Info.plist ==="
@@ -60,7 +64,7 @@ if [ "${1:-}" = "--install" ]; then
     rm -rf "$OUT_DIR"
     cp -R "$BUNDLE" "$OUT_DIR"
     echo "已安装: $OUT_DIR"
-    echo "macOS 26 已移除「使用屏幕保护程序作为墙纸」开关，需改壁纸库 Index.plist 启用（见 README「屏保方案」章节）。"
+    echo "macOS 26 已移除「使用屏幕保护程序作为墙纸」开关，需改壁纸库 Index.plist 启用（见 README「屏保方案」章节，或用 install.sh 一键完成）。"
 else
     echo "构建完成: $BUNDLE （加 --install 安装）"
 fi

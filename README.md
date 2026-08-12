@@ -1,117 +1,261 @@
-# 全景壁纸 (LivePanoWallpaper)
+# LivePanoWallpaper · 全景动态壁纸
 
-macOS 实时动效壁纸：把 360° 等距柱状全景图渲染成球面场景，在桌面后台缓慢自动旋转。
+把一张 **360° 等距全景图** 变成 macOS 桌面的动态壁纸：球面投影、缓慢旋转、60fps 流畅。
+原生 Swift + SceneKit，无第三方依赖，纯本地运行。
 
-- 原生 Swift + AppKit + SceneKit，无第三方依赖
-- **推荐方案：系统「屏保作为壁纸」**（`screensaver/`）—— 渲染到真实壁纸层，台前调度的 Event Shield 也盖不住，画面正确（球面投影）且 60fps 流畅
-- 窗口方案（`main.swift`）已存档：macOS 26 台前调度会创建 Event Shield Window 盖住自定义壁纸窗口，该机制已不可靠
+> ⚙️ 通过系统「屏保作为壁纸」机制渲染到**真实壁纸层**——台前调度的 Event Shield 也盖不住，桌面始终可见。
+> 配套菜单栏小工具，点一下即可调整速度 / 方向 / 视角 / 视野，实时生效。
 
-## 屏保方案（推荐）
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-把全景做成系统屏幕保护程序，再通过 macOS 26 的「屏保作为壁纸」机制渲染到真实壁纸层。
+---
+
+## 目录
+
+- [系统要求](#系统要求)
+- [快速开始](#快速开始)
+- [使用说明](#使用说明)
+- [更换自己的全景图](#更换自己的全景图)
+- [卸载](#卸载)
+- [常见问题 FAQ](#常见问题-faq)
+- [工作原理](#工作原理)
+- [项目结构](#项目结构)
+- [开发](#开发)
+- [许可证](#许可证)
+
+---
+
+## 系统要求
+
+| 项目 | 要求 |
+|---|---|
+| 操作系统 | macOS 14+（macOS 26 Tahoe 上开发与验证） |
+| 编译工具 | Xcode 命令行工具（提供 `swiftc`，`xcode-select --install`） |
+| 硬件 | 任意支持 Metal 的 Mac（2012 年后基本都支持） |
+| 素材 | 一张 360° 等距圆柱投影全景图（2:1 比例，如 8192×4096） |
+
+---
+
+## 快速开始
+
+**方式一：下载 Release 包（推荐）**
+
+1. 在 [Releases](../../releases) 页下载最新的 `LivePanoWallpaper-<版本>-macOS.zip` 并解压；
+2. 在解压目录里打开终端，运行：
+
+   ```bash
+   ./install.sh
+   ```
+
+   脚本会自动完成：编译并安装屏保 → 编译并安装菜单栏工具 → 启用「屏保作为壁纸」→ 写入默认参数并启动。
+
+3. 完成 🎉 桌面壁纸已切换为全景旋转壁纸。点菜单栏的「全景壁纸」图标即可调整。
+
+**方式二：从源码安装**
 
 ```bash
-cd screensaver
-./build_screensaver.sh --install   # 编译 + 安装到 ~/Library/Screen Savers/
+git clone https://github.com/JackthinShin/LivePanoWallpaper.git
+cd LivePanoWallpaper
+./install.sh
 ```
 
-macOS 26 已移除「使用屏幕保护程序作为墙纸」UI 开关，需要直接改壁纸库 Index.plist 启用：
-`~/Library/Application Support/com.apple.wallpaper/Store/Index.plist` 中 Desktop 配置的
-provider 改为 `com.apple.wallpaper.choice.screen-saver`，Configuration 指向屏保 bundle：
+> Release 包自带了示例全景图；从源码安装时若没有 `screensaver/Assets/pano.jpg`，
+> 会使用仓库内置的**演示全景图**（程序化生成的 360° 无缝黄昏山景），同样开箱即用。
 
-```xml
-<dict>
-  <key>module</key>
-  <dict>
-    <key>relative</key>
-    <string>file:///Users/<你>/Library/Screen%20Savers/PanoScreenSaver.saver</string>
-  </dict>
-</dict>
-```
+---
 
-改完后重启 WallpaperAgent / 屏保进程即生效（`killall WallpaperAgent legacyScreenSaver`）。
+## 使用说明
 
-### 参数配置（改 `defaults` 实时生效，无需重启）
+点击菜单栏的「全景壁纸」图标，弹出控制菜单：
 
-| 命令 | 说明 |
-|---|---|
-| `defaults write com.livepano.screensaver speed 10` | 旋转速度 度/秒（默认 6） |
-| `defaults write com.livepano.screensaver direction -1` | 方向：`>=0` 顺时针，`<0` 逆时针（默认 1） |
-| `defaults write com.livepano.screensaver pitchDeg -15` | 垂直视角：负值向下俯视（默认 -6） |
-| `defaults write com.livepano.screensaver fov 100` | 视野 度（默认 85，广角 100） |
+| 菜单项 | 选项 | 说明 |
+|---|---|---|
+| **旋转速度** | 慢 2°/s · 标准 6°/s · 快 15°/s | 默认 6°/s |
+| **旋转方向** | 顺时针 · 逆时针 | 默认顺时针 |
+| **垂直视角** | 平视 0° · 微俯 -6° · 俯视 -15° | 默认 -6°，略俯增加临场感 |
+| **视野** | 标准 85° · 广角 100° · 超广 115° | 默认 85° |
 
-屏保每 0.5s 轮询 defaults，改完立即生效。
+- **改动实时生效**，无需重启壁纸；设置自动保存，重启后保持。
+- 参数保存在屏保沙箱容器内的配置文件
+  `~/Library/Containers/com.apple.ScreenSaver.Engine.legacyScreenSaver/Data/tmp/pano_config.plist`，
+  也可以直接改这个文件（plist 格式，键名为 `speed` / `direction` / `pitchDeg` / `fov`）。
+- 菜单栏工具开机自启：在「系统设置 → 通用 → 登录项」里把 `PanoControl` 加入「登录时打开」即可。
 
-### 屏保源码
+---
 
-| 文件 | 职责 |
-|---|---|
-| `screensaver/PanoScreenSaverView.swift` | `ScreenSaverView` 子类：加载全景图（8192 降采样，保清晰度）、SCNView 球面渲染 60fps、defaults 轮询 |
-| `screensaver/build_screensaver.sh` | 编译（MH_BUNDLE + dynamic_lookup）→ 复制 `Assets/pano.jpg` → 签名 → 安装 |
+## 更换自己的全景图
 
-## 窗口方案（存档）
+1. 准备一张 **360° 等距圆柱投影** 的全景图（2:1 比例，如 8192×4096），文件格式 jpg；
+2. 放到 `screensaver/Assets/pano.jpg`（覆盖即可）；
+3. 重新运行：
+
+   ```bash
+   ./install.sh
+   ```
+
+   （只想刷新屏保不重装菜单栏工具，也可以只跑 `./screensaver/build_screensaver.sh --install`）
+
+说明：
+
+- 图片最长边超过 **8192px** 会自动降采样到 8192，保证清晰度与性能的平衡；
+- 球面贴图方向已校准（`flipU=true, flipV=false`），普通等距图直接可用；
+- 贴图方向不正确的图会水平镜像或上下颠倒，见[开发](#开发)一节如何重新校准。
+
+---
+
+## 卸载
 
 ```bash
-./build.sh          # 编译打包 build/LivePanoWallpaper.app
-open build/LivePanoWallpaper.app   # 启动
+./uninstall.sh
 ```
 
-启动后顶部菜单栏出现 📷 图标，提供：
+脚本会：停止菜单栏工具 → 删除屏保 → 删除菜单栏工具 → **把壁纸还原为安装前的状态** → 重启壁纸进程。
 
-- **暂停壁纸 / 启用壁纸** —— 开关
-- **旋转速度** —— 慢 2°/s / 标准 6°/s / 快 15°/s
-- **旋转方向** —— 顺时针 / 逆时针
-- **垂直视角** —— 平视 0° / 微俯 -6°（默认）/ 俯视 -15°
-- **视野** —— 标准 85° / 广角 100° / 超广 115°
-- **深色模式变暗** —— 深色系统下壁纸叠 25% 黑遮罩，不刺眼
-- **开机自启** —— 写入 `~/Library/LaunchAgents/com.livepano.wallpaper.plist`
-- **退出**
+> 卸载会还原安装时自动备份的壁纸配置（`Index.plist.pre-livepano`）。
+> 如果安装后你又手动换过壁纸，这里会回到安装那一刻的样子。
 
-以上配置都持久化在 UserDefaults，重启后保持。
+---
 
-## 源码结构
+## 常见问题 FAQ
 
-| 文件 | 职责 |
-|---|---|
-| `main.swift` | App 入口、壁纸窗口、菜单栏、省电逻辑 |
-| `PanoScene.swift` | SceneKit 球面场景 + 自动旋转（`SCNSceneRendererDelegate`） |
-| `Support.swift` | 全景图定位与降采样（ImageIO，最长边 8192） |
-| `Info.plist` | `LSUIElement=true`（菜单栏应用） |
-| `build.sh` | 一键编译打包 + 临时签名 |
-| `tools/` | 离屏预览、贴图方向校准（合成图 + 分析器） |
+**Q1. 装了之后壁纸没变？**
+先确认 `install.sh` 第三步输出了「已把桌面与待机壁纸切换为屏保」。若输出过，手动触发一次刷新：
 
-## 贴图方向说明
+```bash
+killall WallpaperAgent legacyScreenSaver
+```
 
-等距图贴球内壁会水平镜像/上下颠倒，已用 `tools/orient_test` + 合成标识图程序化校准：
-正确组合为 **flipU=true, flipV=false**（`PanoScene.swift` 中 `PanoScene.flipU/flipV`）。
+几秒后桌面应变成全景壁纸。
 
-## 省电
+**Q2. 菜单栏工具调设置没反应？**
+参数通道依赖屏保沙箱容器。**先让全景壁纸出现过一次**（保证容器已创建），再点菜单调整。
+可以检查配置文件是否已生成：
 
-- 30fps 渲染（慢速旋转无需 60fps）
-- 显示器休眠（`screensDidSleep`）暂停渲染，唤醒自动恢复
-- 屏幕增删/分辨率变化自动重建窗口（多屏支持）
+```bash
+ls -la ~/Library/Containers/com.apple.ScreenSaver.Engine.legacyScreenSaver/Data/tmp/pano_config.plist
+```
 
-## 台前调度（Stage Manager）
+若文件存在且内容正确，但壁纸没变，试试 Q1 的刷新命令。
 
-> 以下为窗口方案的适配说明。**屏保方案（推荐）无此问题**——系统不遮挡自己的壁纸内容，
-> 台前调度 Event Shield 不会盖住真实壁纸层。
+**Q3. 壁纸卡顿 / 转得不流畅？**
+确认你的 Mac 支持 Metal（软件渲染会卡）。清晰度 8192 时较老机型可能吃力，可换一张更小的全景图。
 
-开启台前调度后，系统（WindowManager）会在桌面层创建全屏 **Event Shield Window** 盖住自定义壁纸，
-导致应用窗口周围露出的桌面区域显示原壁纸。程序每秒轮询台前调度开关 + 当前空间状态自动适配：
+**Q4. 台前调度（Stage Manager）打开时壁纸会被盖住吗？**
+不会。屏保方案渲染在**真实壁纸层**，是系统自己的壁纸内容，Event Shield 只挡第三方窗口、不挡壁纸层。
 
-- **关闭**：壁纸窗口在桌面图标层（-2147483603），图标正常
-- **开启 + 应用空间**（当前空间有内容级窗口）：壁纸提到 `desktopIcon+1` 层（-2147483602）
-  并周期性置前，压在 Event Shield 之上，窗口周围显示全景（代价：桌面图标被壁纸盖住，但能点击穿透）
-- **开启 + 纯桌面空间**（无应用窗口）：壁纸降到静态壁纸层（-2147483623，图标之下），桌面图标可见
+**Q5. 系统设置里的屏幕保护程序列表怎么没有它？**
+屏保安装在 `~/Library/Screen Savers/PanoScreenSaver.saver`。若列表没刷新，重启一下
+「系统设置 → 屏幕保护程序」窗口即可看到「全景壁纸」。它同时出现在
+「系统设置 → 锁定屏幕」的屏保选项里，可用来做锁屏屏保。
 
-「当前空间是否有应用窗口」用窗口尺寸判断：台前调度侧栏的缩略图（~130x150）不算，内容窗口（>250px）才算。
+**Q6. 支持暂停吗？**
+v1.0 起不提供暂停功能。屏保被系统当作壁纸持续渲染，暂停无法可靠实现（此前尝试过并已移除）。
 
-## 诊断工具
+**Q7. 支持视频 / Live 图 / 动态素材吗？**
+当前只支持**静态 360° 全景图**。动态素材属于未来的扩展方向。
 
-- `kill -USR1 <pid>`：把当前渲染帧导出到 `/tmp/wallpaper_snapshot_*.png`（验证渲染内容）
-- `defaults write com.livepano.wallpaper pano.debugLevel -int -2147483600`：临时覆盖窗口层级
-  （探测台前调度 Event Shield 跟随范围用；`defaults delete com.livepano.wallpaper pano.debugLevel` 恢复）
+**Q8. 会联网 / 上传数据吗？**
+不会。全部代码本地运行，无任何网络请求。
 
-## 换图
+---
 
-把新全景图放到 `Assets/pano.jpg`（等距柱状、2:1 比例），重新 `./build.sh` 即可。
+## 工作原理
+
+### 1. 「屏保作为壁纸」：为什么用屏保而不是窗口
+
+早期的窗口方案（普通 NSWindow 浮在桌面层）在 macOS 26 台前调度开启后会失效——
+系统会在桌面层创建一个全屏 **Event Shield 窗口** 盖住第三方自定义壁纸，桌面区域又回到静态壁纸。
+
+而 macOS 26 的壁纸系统允许把壁纸指向一个屏幕保护程序，系统把它渲染进**真实壁纸层**，
+事件护栏只挡交互窗口、不挡壁纸层。这就是本方案的核心。
+
+具体来说，系统设置里的开关在 macOS 26 已被移除，需要直接改壁纸库
+`~/Library/Application Support/com.apple.wallpaper/Store/Index.plist`：
+把桌面的壁纸条目设为
+
+```
+Provider     = com.apple.wallpaper.choice.screen-saver
+Configuration = {"module": {"relative": "file://…/PanoScreenSaver.saver"}}   # 二进制 plist
+```
+
+`install.sh` 里的 `scripts/wallpaper.py` 负责安全地做这件事（自动备份、可还原）。
+
+### 2. 参数通道：为什么不用 UserDefaults
+
+屏保被 `legacyScreenSaver` 以**沙箱**方式加载，沙箱内的进程**读不到全局偏好设置**
+（`CFPreferencesCopyAppValue` 一律返回 nil）——这也是早期版本「改 defaults 没反应」的根因。
+
+验证过的可靠通道是屏保**自己的沙箱容器**：菜单栏工具把参数写进
+`~/Library/Containers/com.apple.ScreenSaver.Engine.legacyScreenSaver/Data/tmp/pano_config.plist`，
+屏保每 0.5s 轮询读取并实时应用。菜单栏工具会自动探测容器路径，所以「点一下立即生效」。
+
+### 3. 球面渲染
+
+`PanoScene.swift` 用 SceneKit 建一个半径 50 的球体，全景图贴**球内壁**，相机置于球心；
+渲染回调里按 `速度 × 方向 × Δt` 推进相机朝向（经度），画面表现为水平平移。
+相机不动、旋转的是朝向，等效于标准 Photo Sphere Viewer 的实现。
+
+---
+
+## 项目结构
+
+```
+LivePanoWallpaper/
+├── install.sh                 # 一键安装（编译屏保 + 菜单栏工具 + 启用壁纸 + 启动）
+├── uninstall.sh               # 一键卸载（含壁纸配置还原）
+├── scripts/
+│   └── wallpaper.py           # 安全读写壁纸库 Index.plist（带备份/还原）
+├── screensaver/               # 屏保方案（当前推荐）
+│   ├── PanoScreenSaverView.swift   # ScreenSaverView 子类：加载图、渲染、轮询参数
+│   ├── PanoScene.swift             # SceneKit 球面场景 + 自动旋转
+│   ├── build_screensaver.sh        # 编译 .saver → 安装到 ~/Library/Screen Savers/
+│   └── Assets/
+│       ├── pano.jpg                # 你的全景图（.gitignore 忽略，不提交）
+│       └── demo_pano.jpg           # 内置演示全景图（程序生成，克隆即可用）
+├── menubar/                   # 菜单栏控制工具 PanoControl
+│   ├── main.swift                  # 状态栏菜单：速度/方向/视角/视野
+│   ├── Info.plist
+│   └── build.sh                    # 编译 .app → 安装到 ~/Applications/
+├── legacy/
+│   └── window/                # 【已归档】窗口方案（台前调度下会被 Event Shield 挡住）
+│       ├── main.swift / Support.swift / Info.plist / build.sh
+│       └── README.md               # 弃用说明
+└── tools/                     # 开发调试工具
+    ├── make_demo_pano.py           # 生成内置演示全景图
+    ├── make_synthetic.py           # 生成贴图方向校准用的合成等距图
+    ├── analyze.py                  # 分析合成图的方位标识
+    └── orient_test/                # 离屏渲染测试屏保方向
+```
+
+---
+
+## 开发
+
+### 构建命令
+
+```bash
+./screensaver/build_screensaver.sh --install   # 只编译安装屏保
+./menubar/build.sh --install                   # 只编译安装菜单栏工具
+./install.sh                                   # 全部 + 启用壁纸
+```
+
+编译只需 `swiftc`（Xcode 命令行工具），无包管理器依赖。
+
+### 贴图方向校准
+
+等距图贴球内壁会产生水平镜像 / 上下颠倒。`PanoScene.swift` 里有两个开关
+`PanoScene.flipU / flipV`，默认 `flipU=true, flipV=false`（已校准）。
+
+重新校准流程：用 `tools/make_synthetic.py` 生成带方位标识的合成等距图 →
+`tools/orient_test` 离屏渲染并截图 → 用 `tools/analyze.py` 判断方向 → 调整开关。
+
+### 诊断
+
+- 屏保进程的 NSLog 输出（Metal 可用性、图片加载、参数读取）可配合
+  `log stream --predicate 'process == "legacyScreenSaver"'` 查看。
+
+---
+
+## 许可证
+
+[MIT](LICENSE)

@@ -9,14 +9,20 @@ import Metal
 // 通过系统「屏保作为壁纸」机制渲染到桌面壁纸层，系统信任、不会被台前调度 Event Shield 挡住。
 // 球面渲染保持正确的全景投影（地平线弧度等）。
 //
-// 参数从 UserDefaults(com.livepano.screensaver) 读取（speed/direction/pitchDeg/fov），
-// 运行时轮询 defaults 变化实时生效（`defaults write com.livepano.screensaver speed 15` 立即变快，无需重启）。
+// 参数从沙箱容器内的配置文件读取（Data/tmp/pano_config.plist，speed/direction/pitchDeg/fov），
+// 运行时轮询该文件变化实时生效。菜单栏工具（PanoControl）写同一文件。
+//
+// 为什么不用 UserDefaults/CFPreferences：本屏保被 legacyScreenSaver 以沙箱方式加载，
+// 读不到 ~/Library/Preferences 里的全局偏好域（CFPreferencesCopyAppValue 一律返回 nil），
+// 而沙箱容器内自己的临时目录可读写——这是验证过的唯一可靠参数通道。
+//
 // 全景图从本 bundle 的 Resources/pano.jpg 加载（沙箱内可读）。
 
 @objc(PanoScreenSaverView)
 final class PanoScreenSaverView: ScreenSaverView {
 
-    private static let defaultsKey = "com.livepano.screensaver"
+    /// 参数配置文件名（位于沙箱容器 Data/tmp/，NSTemporaryDirectory()）。
+    private static let configFileName = "pano_config.plist"
 
     private let pano: PanoScene
     private let scnView: SCNView
@@ -42,9 +48,8 @@ final class PanoScreenSaverView: ScreenSaverView {
         // 诊断：屏保沙箱里 Metal（GPU 加速）是否可用——不可用则 SceneKit 走软件渲染，就是卡顿根因
         NSLog("PanoScreenSaver: Metal device available = \(MTLCreateSystemDefaultDevice() != nil)")
 
-        // 读参数（UserDefaults：本屏保自己的 domain）
-        let d = UserDefaults(suiteName: PanoScreenSaverView.defaultsKey) ?? .standard
-        applyParams(from: d)
+        // 读参数（CFPreferences 直读 cfprefsd，无进程缓存）
+        applyParams()
 
         scnView.scene = pano.scene
         scnView.delegate = pano
@@ -58,25 +63,30 @@ final class PanoScreenSaverView: ScreenSaverView {
         scnView.frame = bounds
         addSubview(scnView)
 
-        startParamsPolling(d)
+        startParamsPolling()
     }
 
-    /// 从 UserDefaults 读取参数并应用到 PanoScene。
-    private func applyParams(from d: UserDefaults) {
-        pano.speedDegPerSec = d.object(forKey: "speed") as? Double ?? 6.0
-        pano.direction = (d.object(forKey: "direction") as? Double ?? 1.0) >= 0 ? 1 : -1
-        pano.setPitchDeg(d.object(forKey: "pitchDeg") as? Double ?? -6.0)
-        pano.setFov(d.object(forKey: "fov") as? CGFloat ?? 85)
+    /// 从沙箱容器配置文件读取参数并应用到 PanoScene。文件不存在/损坏时回落到默认值。
+    private func applyParams() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(PanoScreenSaverView.configFileName)
+        var speed = 6.0, dir = 1.0, pitch = -6.0, fov = 85.0
+        if let d = NSDictionary(contentsOf: url) {
+            if let v = d["speed"] as? NSNumber { speed = v.doubleValue }
+            if let v = d["direction"] as? NSNumber { dir = v.doubleValue }
+            if let v = d["pitchDeg"] as? NSNumber { pitch = v.doubleValue }
+            if let v = d["fov"] as? NSNumber { fov = v.doubleValue }
+        }
+        pano.speedDegPerSec = speed
+        pano.direction = dir >= 0 ? 1 : -1
+        pano.setPitchDeg(pitch)
+        pano.setFov(CGFloat(fov))
     }
 
-    /// 轮询 defaults 变化并实时应用（跨进程 `defaults write` 不会自动通知 UserDefaults 实例，轮询最可靠）。
-    /// 0.5s 一次，开销可忽略；这样改参数立即生效，无需重启屏保。
-    private func startParamsPolling(_ d: UserDefaults) {
+    /// 轮询配置文件变化并实时应用（0.5s 一次，开销可忽略；改参数立即生效，无需重启屏保）。
+    private func startParamsPolling() {
         paramsTimer?.invalidate()
         let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            d.synchronize()
-            self.applyParams(from: d)
+            self?.applyParams()
         }
         RunLoop.main.add(timer, forMode: .common)
         paramsTimer = timer
