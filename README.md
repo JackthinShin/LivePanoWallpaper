@@ -204,9 +204,13 @@ Configuration = {"module": {"relative": "file://…/PanoScreenSaver.saver"}}   #
 屏保被 `legacyScreenSaver` 以**沙箱**方式加载，沙箱内的进程**读不到全局偏好设置**
 （`CFPreferencesCopyAppValue` 一律返回 nil）——这也是早期版本「改 defaults 没反应」的根因。
 
-验证过的可靠通道是屏保**自己的沙箱容器**：菜单栏工具把参数写进
-`~/Library/Containers/com.apple.ScreenSaver.Engine.legacyScreenSaver/Data/tmp/pano_config.plist`，
-屏保每 0.5s 轮询读取并实时应用。菜单栏工具会自动探测容器路径，所以「点一下立即生效」。
+验证过的可靠通道是屏保**自己的沙箱容器**：
+
+- **低频参数**（速度/方向/视角/视野）：菜单栏工具写 `pano_config.plist`，屏保每 0.1s 轮询读取。
+- **高频倾斜数据**（俯仰/偏航）：菜单栏工具写共享内存 `Data/tmp/pano_sensors.bin`，
+  屏保**每渲染帧直接读**（60Hz、零文件 IO），保证倾斜跟随丝滑。
+
+菜单栏工具会自动探测容器路径，所以「点一下立即生效」。
 
 ### 3. 球面渲染
 
@@ -226,13 +230,16 @@ LivePanoWallpaper/
 │   └── wallpaper.py           # 安全读写壁纸库 Index.plist（带备份/还原）
 ├── screensaver/               # 屏保方案（当前推荐）
 │   ├── PanoScreenSaverView.swift   # ScreenSaverView 子类：加载图、渲染、轮询参数
-│   ├── PanoScene.swift             # SceneKit 球面场景 + 自动旋转
+│   ├── PanoScene.swift             # SceneKit 球面场景 + 自动旋转 + 倾斜叠加
+│   ├── SensorReader.swift          # 读共享内存（PanoControl 写入的倾斜数据，每帧 60Hz）
 │   ├── build_screensaver.sh        # 编译 .saver → 安装到 ~/Library/Screen Savers/
 │   └── Assets/
 │       ├── pano.jpg                # 你的全景图（.gitignore 忽略，不提交）
 │       └── demo_pano.jpg           # 内置演示全景图（程序生成，克隆即可用）
 ├── menubar/                   # 菜单栏控制工具 PanoControl
-│   ├── main.swift                  # 状态栏菜单：速度/方向/视角/视野
+│   ├── main.swift                  # 状态栏菜单：速度/方向/视角/视野/倾斜跟随
+│   ├── TiltSensor.swift            # 读取内置 IMU（加速度计 + 陀螺仪，未文档化 IOKit HID）
+│   ├── SensorWriter.swift          # 写共享内存（俯仰 + 偏航，60Hz）
 │   ├── Info.plist
 │   └── build.sh                    # 编译 .app → 安装到 ~/Applications/
 ├── legacy/
@@ -240,6 +247,8 @@ LivePanoWallpaper/
 │       ├── main.swift / Support.swift / Info.plist / build.sh
 │       └── README.md               # 弃用说明
 └── tools/                     # 开发调试工具
+    ├── gyro_monitor/               # 实时姿态监控（加速度计 + 陀螺仪可视化）
+    ├── measure_power.sh            # powermetrics 功耗测量（评估动态壁纸耗电）
     ├── make_demo_pano.py           # 生成内置演示全景图
     ├── make_synthetic.py           # 生成贴图方向校准用的合成等距图
     ├── analyze.py                  # 分析合成图的方位标识
