@@ -21,7 +21,8 @@ swiftc \
     -framework AppKit -framework SceneKit -framework ScreenSaver -framework ImageIO -framework Metal \
     -o "$BUNDLE/Contents/MacOS/PanoScreenSaver" \
     PanoScene.swift \
-    PanoScreenSaverView.swift
+    PanoScreenSaverView.swift \
+    SensorReader.swift
 
 echo "=== 2. 复制全景图到 Resources ==="
 # 优先用用户自己的全景图 pano.jpg（已在 .gitignore 忽略，不进版本库）；

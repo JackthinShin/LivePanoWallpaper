@@ -10,7 +10,7 @@ OUT="$HOME/Applications/PanoControl.app"
 echo "=== 1. 编译 ==="
 rm -rf build/PanoControl.app
 mkdir -p "$APP/Contents/MacOS"
-swiftc -O -o "$APP/Contents/MacOS/PanoControl" main.swift -framework AppKit
+swiftc -O -o "$APP/Contents/MacOS/PanoControl" main.swift TiltSensor.swift SensorWriter.swift -framework AppKit -framework IOKit
 cp Info.plist "$APP/Contents/Info.plist"
 codesign --force --sign - "$APP"
 

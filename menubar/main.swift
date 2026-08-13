@@ -70,6 +70,10 @@ private enum Prefs {
     static func fov() -> Double { (dict["fov"] as? NSNumber)?.doubleValue ?? 85 }
     static func setFov(_ v: Double) { let d = dict; d["fov"] = v; save(d) }
 
+    /// 设备倾斜补偿角（度，前倾为正）。由 TiltSensor 写入，屏保叠加到相机俯仰角。
+    static func tiltDeg() -> Double { (dict["tiltDeg"] as? NSNumber)?.doubleValue ?? 0 }
+    static func setTiltDeg(_ v: Double) { let d = dict; d["tiltDeg"] = v; save(d) }
+
     /// 确保配置文件存在（写入默认参数），屏保立即可读。
     static func ensureConfig() {
         guard let url = configURL(),
@@ -86,9 +90,23 @@ private enum Prefs {
 final class AppController: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
 
+    // MARK: 倾斜跟随（读内置加速度计 → 写共享内存，屏保每帧 60Hz 读取）
+    private let tiltSensor = TiltSensor()
+    private var tiltTimer: Timer?
+    private var tiltFollowEnabled = false
+    private var tiltStatusItem: NSMenuItem?
+
+    /// 共享内存写入器（屏保容器 Data/tmp/pano_sensors.bin）
+    private lazy var sensorWriter: SensorWriter = {
+        let tmp = (screensaverContainerPath() ?? "").appending("/Data/tmp")
+        return SensorWriter(tmpDir: tmp)
+    }()
+
     func applicationDidFinishLaunching(_ note: Notification) {
         // 保证配置文件存在，屏保即可读取
         Prefs.ensureConfig()
+        // 预创建共享内存文件（tilt=0），屏保随时可读、无倾斜时回正
+        sensorWriter.ensure()
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let btn = statusItem.button {
@@ -110,7 +128,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
 
         menu.addItem(optionMenu(title: "旋转速度",
-                                options: [("慢 2°/s", 2.0), ("标准 6°/s", 6.0), ("快 15°/s", 15.0)],
+                                options: [("不动 0°/s", 0.0), ("慢 2°/s", 2.0), ("标准 6°/s", 6.0), ("快 15°/s", 15.0)],
                                 action: #selector(chooseSpeed(_:))))
         menu.addItem(optionMenu(title: "旋转方向",
                                 options: [("顺时针", 1.0), ("逆时针", -1.0)],
@@ -121,6 +139,17 @@ final class AppController: NSObject, NSApplicationDelegate {
         menu.addItem(optionMenu(title: "视野",
                                 options: [("标准 85°", 85.0), ("广角 100°", 100.0), ("超广 115°", 115.0)],
                                 action: #selector(chooseFov(_:))))
+
+        menu.addItem(.separator())
+
+        let tiltStatus = NSMenuItem(title: "倾斜 0°（跟随关）", action: nil, keyEquivalent: "")
+        tiltStatus.isEnabled = false
+        tiltStatusItem = tiltStatus
+        menu.addItem(tiltStatus)
+
+        let tilt = NSMenuItem(title: "开启倾斜跟随：屏幕倾角驱动视角", action: #selector(toggleTilt(_:)), keyEquivalent: "")
+        tilt.target = self
+        menu.addItem(tilt)
 
         menu.addItem(.separator())
         let quit = NSMenuItem(title: "退出", action: #selector(quit(_:)), keyEquivalent: "q")
@@ -177,6 +206,85 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     @objc private func chooseFov(_ sender: NSMenuItem) {
         if let v = sender.representedObject as? Double { Prefs.setFov(v); refreshMenu() }
+    }
+
+    // MARK: 倾斜跟随
+
+    @objc private func toggleTilt(_ sender: NSMenuItem) {
+        if tiltFollowEnabled {
+            // 关闭：复位共享内存（壁纸回正），停止传感器，清空偏航状态
+            tiltFollowEnabled = false
+            sender.state = .off
+            tiltTimer?.invalidate()
+            tiltTimer = nil
+            sensorWriter.reset()
+            tiltSensor.stop()
+            yawAngle = 0; yawBias = nil; yawCalib = []; lastYawTime = nil; lastYaw = 0
+            pitchHist = []; lastP = 0
+            tiltStatusItem?.title = "倾斜跟随（关）"
+        } else {
+            // 开启
+            sensorWriter.ensure()
+            guard tiltSensor.start() else {
+                NSLog("PanoControl: 无法打开加速度计")
+                NSSound.beep()
+                return
+            }
+            tiltFollowEnabled = true
+            sender.state = .on
+            // 60Hz 写共享内存（屏保每渲染帧读，端到端 60Hz）
+            let timer = Timer(timeInterval: 0.016, repeats: true) { [weak self] _ in
+                self?.applyTilt()
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            tiltTimer = timer
+            applyTilt()
+        }
+    }
+
+    /// 把最新设备姿态写入共享内存：pitch（加速度计俯仰）+ yaw（陀螺仪 Z 轴积分偏航）。
+    /// 说明：加速度计测不了水平旋转（绕重力轴），左右转向只能靠 gyrZ 积分；
+    /// 开启后先采集约 1 秒静止零偏，再开始积分，静止/慢转时不积分以防漂移。
+    private var pitchHist: [Double] = []
+    private var lastP: Double = 0
+    private var yawAngle: Double = 0
+    private var yawBias: Double?
+    private var yawCalib: [Double] = []
+    private var lastYawTime: TimeInterval?
+    private var lastYaw: Double = 0
+
+    private func applyTilt() {
+        let p = tiltSensor.pitchDeg
+
+        // 偏航：gyrZ 积分（先校准零偏）
+        let gz = tiltSensor.gyroSample.z
+        let now = ProcessInfo.processInfo.systemUptime
+        if let bias = yawBias {
+            if let t = lastYawTime {
+                let dt = now - t
+                if dt > 0 && dt < 0.5 {
+                    let rate = gz - bias
+                    if abs(rate) > 0.3 { yawAngle += rate * dt }   // 低速不积分，防零偏残余漂移
+                }
+            }
+            lastYawTime = now
+        } else {
+            yawCalib.append(gz)
+            if yawCalib.count >= 60 {   // 校准期约 1 秒（60Hz），期间需保持笔记本静止
+                yawBias = yawCalib.reduce(0, +) / Double(yawCalib.count)
+                lastYawTime = now
+            }
+        }
+
+        // 俯仰：滑动平均（200ms）+ 死区
+        pitchHist.append(p); if pitchHist.count > 12 { pitchHist.removeFirst() }
+        let sp = pitchHist.reduce(0, +) / Double(pitchHist.count)
+        guard abs(sp - lastP) >= 0.2 || abs(yawAngle - lastYaw) >= 0.5 else { return }
+        lastP = sp; lastYaw = yawAngle
+        sensorWriter.write(pitch: sp, yaw: yawAngle)
+        tiltStatusItem?.title = yawBias == nil
+            ? "偏航校准中…（保持静止 1 秒）"
+            : String(format: "俯仰 %.0f° 偏航 %.0f°", sp, yawAngle)
     }
 
     @objc private func quit(_ sender: Any?) {

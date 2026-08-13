@@ -23,6 +23,21 @@ final class PanoScene: NSObject, SCNSceneRendererDelegate {
     static var flipU: Bool = true
     static var flipV: Bool = false
 
+    /// 由配置/菜单设定的基准俯仰角（度，负 = 微俯）。
+    var basePitchDeg: Double = -6
+
+    /// 自动旋转累计经度（弧度）。
+    private var baseLongitudeRad: Double = 0
+
+    /// 每帧读 PanoControl 的共享内存倾斜数据（60Hz）。
+    private let sensor = SensorReader()
+
+    /// 指数低通滤波状态：抑制加速度计噪声与手部晃动，保证画面丝滑。
+    private var smoothPitch: Double = 0
+    private var smoothYaw: Double = 0
+    private var hasSmooth = false
+    private let smoothAlpha = 0.15
+
     init(image: NSImage, fov: CGFloat = 85, pitchDeg: Double = -6) {
         scene = SCNScene()
 
@@ -64,18 +79,35 @@ final class PanoScene: NSObject, SCNSceneRendererDelegate {
         if dt > 0.5 { return }
         if dt <= 0 { return }
 
-        let rad = CGFloat(speedDegPerSec * direction * dt) * .pi / 180
-        cameraNode.eulerAngles.y += rad
+        // 自动旋转：累计经度
+        let rad = speedDegPerSec * direction * dt * .pi / 180
+        baseLongitudeRad += rad
+
+        // 每帧叠加设备姿态（60Hz 天然同步）：
+        //   pitch：抬起一侧 = 正 → 相机俯视（x 更负）
+        //   yaw：水平左转 = 正 → 相机向左偏航
+        // 先过指数低通，滤掉传感器噪声/手抖。
+        let (sp, sy) = sensor.read()
+        if !hasSmooth {
+            smoothPitch = sp
+            smoothYaw = sy
+            hasSmooth = true
+        } else {
+            smoothPitch += smoothAlpha * (sp - smoothPitch)
+            smoothYaw += smoothAlpha * (sy - smoothYaw)
+        }
+        cameraNode.eulerAngles.x = CGFloat(basePitchDeg - smoothPitch) * .pi / 180
+        cameraNode.eulerAngles.y = CGFloat(baseLongitudeRad) + CGFloat(smoothYaw) * .pi / 180
     }
 
     /// 把相机经度设为固定值（供离屏预览测试用）。
     func setLongitude(_ degrees: Double) {
-        cameraNode.eulerAngles.y = CGFloat(degrees) * .pi / 180
+        baseLongitudeRad = degrees * .pi / 180
     }
 
-    /// 垂直视角（俯仰角，负值向下俯视）。只改 x 分量，不影响水平旋转的 y 分量。
+    /// 垂直视角（俯仰角，负值向下俯视）。只改基准值，渲染回调里再叠加设备倾斜。
     func setPitchDeg(_ degrees: Double) {
-        cameraNode.eulerAngles.x = CGFloat(degrees) * .pi / 180
+        basePitchDeg = degrees
     }
 
     /// 视野（FOV，值越大越广角）。

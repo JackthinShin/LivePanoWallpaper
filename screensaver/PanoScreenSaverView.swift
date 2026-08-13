@@ -67,6 +67,7 @@ final class PanoScreenSaverView: ScreenSaverView {
     }
 
     /// 从沙箱容器配置文件读取参数并应用到 PanoScene。文件不存在/损坏时回落到默认值。
+    /// 注：设备倾斜（tilt）不走这里——PanoScene 每帧直接从共享内存读，60Hz 实时。
     private func applyParams() {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(PanoScreenSaverView.configFileName)
         var speed = 6.0, dir = 1.0, pitch = -6.0, fov = 85.0
@@ -82,10 +83,10 @@ final class PanoScreenSaverView: ScreenSaverView {
         pano.setFov(CGFloat(fov))
     }
 
-    /// 轮询配置文件变化并实时应用（0.5s 一次，开销可忽略；改参数立即生效，无需重启屏保）。
+    /// 轮询配置文件变化并实时应用（0.1s 一次；倾斜跟随走共享内存，不受此频率限制）。
     private func startParamsPolling() {
         paramsTimer?.invalidate()
-        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
             self?.applyParams()
         }
         RunLoop.main.add(timer, forMode: .common)

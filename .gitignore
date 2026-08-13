@@ -10,3 +10,6 @@ screensaver/Assets/pano.jpg
 # Python 缓存
 __pycache__/
 *.pyc
+
+# 编译产物
+tools/gyro_monitor/gyro_monitor
