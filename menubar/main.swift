@@ -152,6 +152,12 @@ final class AppController: NSObject, NSApplicationDelegate {
         menu.addItem(tilt)
 
         menu.addItem(.separator())
+
+        let gallery = NSMenuItem(title: "选择壁纸图片…", action: #selector(openGallery(_:)), keyEquivalent: "g")
+        gallery.target = self
+        menu.addItem(gallery)
+
+        menu.addItem(.separator())
         let quit = NSMenuItem(title: "退出", action: #selector(quit(_:)), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
@@ -285,6 +291,41 @@ final class AppController: NSObject, NSApplicationDelegate {
         tiltStatusItem?.title = yawBias == nil
             ? "偏航校准中…（保持静止 1 秒）"
             : String(format: "俯仰 %.0f° 偏航 %.0f°", sp, yawAngle)
+    }
+
+    // MARK: 选择壁纸
+
+    private var galleryWindow: GalleryWindowController?
+
+    @objc private func openGallery(_ sender: Any?) {
+        let dir = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Pictures/PanoWallpaper")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if galleryWindow == nil {
+            galleryWindow = GalleryWindowController(galleryDir: dir) { [weak self] url in
+                self?.applyGallerySelection(url)
+            }
+        }
+        galleryWindow?.showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        galleryWindow?.window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// 把选中的壁纸图复制到屏保容器 Data/tmp/pano_active.jpg，屏保 0.1s 内热加载生效。
+    private func applyGallerySelection(_ url: URL) {
+        guard let container = screensaverContainerPath() else {
+            NSLog("PanoControl: 找不到屏保容器，无法设置壁纸")
+            return
+        }
+        let dest = URL(fileURLWithPath: container)
+            .appendingPathComponent("Data/tmp/pano_active.jpg")
+        do {
+            try? FileManager.default.removeItem(at: dest)
+            try FileManager.default.copyItem(at: url, to: dest)
+            NSLog("PanoControl: 已切换壁纸 → %@", url.lastPathComponent)
+        } catch {
+            NSLog("PanoControl: 复制壁纸失败 %@", error.localizedDescription)
+        }
     }
 
     @objc private func quit(_ sender: Any?) {

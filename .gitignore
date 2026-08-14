@@ -13,3 +13,6 @@ __pycache__/
 
 # 编译产物
 tools/gyro_monitor/gyro_monitor
+
+# 壁纸包（大图，随 Release zip 分发，不进仓库）
+wallpapers/

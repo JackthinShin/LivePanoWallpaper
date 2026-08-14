@@ -26,15 +26,34 @@ echo "  macOS $VER  ·  Xcode CLT OK"
 echo "=========================================================="
 
 echo ""
-echo "[1/4] 编译并安装屏保（PanoScreenSaver.saver）"
+echo "[1/5] 导入壁纸包到图库"
+GALLERY="$HOME/Pictures/PanoWallpaper"
+mkdir -p "$GALLERY"
+if [ -d "wallpapers" ] && ls wallpapers/*.jpg >/dev/null 2>&1; then
+    COUNT=$(ls wallpapers/*.jpg | wc -l | tr -d ' ')
+    cp wallpapers/*.jpg "$GALLERY/" 2>/dev/null || true
+    echo "  已导入 $COUNT 张壁纸 → 图库 $GALLERY"
+    if [ ! -f "screensaver/Assets/pano.jpg" ]; then
+        FIRST=$(ls wallpapers/*.jpg | head -1)
+        cp "$FIRST" "screensaver/Assets/pano.jpg"
+        echo "  已设默认壁纸：$(basename "$FIRST")（菜单栏「选择壁纸」可随时换）"
+    else
+        echo "  （检测到已有全景图 pano.jpg，保留为默认）"
+    fi
+else
+    echo "  （未附带壁纸包，跳过；可自行把全景图放进 $GALLERY）"
+fi
+
+echo ""
+echo "[2/5] 编译并安装屏保（PanoScreenSaver.saver）"
 screensaver/build_screensaver.sh --install
 
 echo ""
-echo "[2/4] 编译并安装菜单栏控制工具（PanoControl）"
+echo "[3/5] 编译并安装菜单栏控制工具（PanoControl）"
 menubar/build.sh --install
 
 echo ""
-echo "[3/4] 启用「屏保作为壁纸」"
+echo "[4/5] 启用「屏保作为壁纸」"
 SAVER="$HOME/Library/Screen Savers/PanoScreenSaver.saver"
 python3 scripts/wallpaper.py enable "$SAVER"
 echo "重启壁纸进程以生效……"
@@ -42,7 +61,7 @@ killall WallpaperAgent legacyScreenSaver 2>/dev/null || true
 sleep 3
 
 echo ""
-echo "[4/4] 写入默认参数并启动菜单栏工具"
+echo "[5/5] 写入默认参数并启动菜单栏工具"
 killall PanoControl 2>/dev/null || true
 open "$HOME/Applications/PanoControl.app"
 
@@ -52,8 +71,8 @@ echo "  安装完成！"
 echo ""
 echo "  · 壁纸已切换为 360° 全景旋转壁纸（默认 6°/s 顺时针）"
 echo "  · 调整速度/方向/视角/视野：点菜单栏「全景壁纸」图标"
-echo "  · 更换全景图：把等距图另存为 screensaver/Assets/pano.jpg，"
-echo "    重新运行 ./install.sh"
+echo "  · 切换壁纸：菜单栏「选择壁纸图片…」（图库在 ~/Pictures/PanoWallpaper/）"
+echo "  · 添加自己的全景图：放进图库目录后即可在「选择壁纸」里换"
 echo "  · 卸载：运行 ./uninstall.sh"
 echo "=========================================================="
 

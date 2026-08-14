@@ -28,6 +28,12 @@ final class PanoScreenSaverView: ScreenSaverView {
     private let scnView: SCNView
     private var paramsTimer: Timer?
 
+    /// 活动图（PanoControl「选择壁纸」复制到容器 Data/tmp/pano_active.jpg，屏保热加载）
+    private var lastActiveStamp: (Date?, Int)?
+    private var activeImageURL: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("pano_active.jpg")
+    }
+
     override init?(frame frameRect: NSRect, isPreview: Bool) {
         let image = PanoScreenSaverView.loadImage()
         pano = PanoScene(image: image)
@@ -50,6 +56,8 @@ final class PanoScreenSaverView: ScreenSaverView {
 
         // 读参数（CFPreferences 直读 cfprefsd，无进程缓存）
         applyParams()
+        // 若存在「活动图」（PanoControl 选的壁纸）则优先加载
+        checkActiveImage()
 
         scnView.scene = pano.scene
         scnView.delegate = pano
@@ -81,6 +89,28 @@ final class PanoScreenSaverView: ScreenSaverView {
         pano.direction = dir >= 0 ? 1 : -1
         pano.setPitchDeg(pitch)
         pano.setFov(CGFloat(fov))
+        checkActiveImage()
+    }
+
+    /// 检查「活动图」（PanoControl 选壁纸时复制到容器 Data/tmp/pano_active.jpg）是否变化，
+    /// 变化则热加载替换纹理——选图即时生效，无需重启屏保。
+    private func checkActiveImage() {
+        let url = activeImageURL
+        guard let a = try? FileManager.default.attributesOfItem(atPath: url.path) else {
+            // 活动图不存在：若之前有，恢复默认图
+            if lastActiveStamp != nil {
+                lastActiveStamp = nil
+                pano.updateTexture(PanoScreenSaverView.loadImage())
+            }
+            return
+        }
+        let stamp = ((a[.modificationDate] as? Date), (a[.size] as? Int) ?? 0)
+        if let last = lastActiveStamp, last.0 == stamp.0, last.1 == stamp.1 { return }
+        lastActiveStamp = stamp
+        if let img = NSImage(contentsOfFile: url.path) {
+            pano.updateTexture(img)
+            NSLog("PanoScreenSaver: 热加载活动壁纸图")
+        }
     }
 
     /// 轮询配置文件变化并实时应用（0.1s 一次；倾斜跟随走共享内存，不受此频率限制）。

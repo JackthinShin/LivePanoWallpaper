@@ -75,12 +75,22 @@ cd LivePanoWallpaper
 | **垂直视角** | 平视 0° · 微俯 -6° · 俯视 -15° | 默认 -6°，略俯增加临场感 |
 | **视野** | 标准 85° · 广角 100° · 超广 115° | 默认 85° |
 | **倾斜跟随** | 开关 + 实时姿态 | 用内置传感器让壁纸跟随笔记本姿态（见下） |
+| **选择壁纸图片…** | 打开图库窗口 | 网格预览本地图库，点击即时切换（热加载） |
 
 - **改动实时生效**，无需重启壁纸；设置自动保存，重启后保持。
 - 参数保存在屏保沙箱容器内的配置文件
   `~/Library/Containers/com.apple.ScreenSaver.Engine.legacyScreenSaver/Data/tmp/pano_config.plist`，
   也可以直接改这个文件（plist 格式，键名为 `speed` / `direction` / `pitchDeg` / `fov`）。
 - 菜单栏工具开机自启：在「系统设置 → 通用 → 登录项」里把 `PanoControl` 加入「登录时打开」即可。
+
+### 选择壁纸（图库）
+
+安装时已附带 4 张 8K 高清风景（黄昏草原/黄昏山地/森林阳光/雪原森林，CC0 免费），
+自动导入图库目录 `~/Pictures/PanoWallpaper/` 并设为默认壁纸。
+
+- 点菜单栏 **「选择壁纸图片…」**（⌘G）打开图库窗口，网格卡片预览、点击即切——热加载，无需重启屏保
+- **添加自己的全景图**：把 2:1 等距柱状 jpg 放进 `~/Pictures/PanoWallpaper/`，窗口里立即出现
+- 点选后图复制到屏保容器 `Data/tmp/pano_active.jpg`，屏保 0.1s 内检测并替换纹理
 
 ### 倾斜跟随（屏幕倾角驱动视角）
 
@@ -104,21 +114,23 @@ cd LivePanoWallpaper
 
 ## 更换自己的全景图
 
+**推荐方式（热加载，无需重装）：**
+
 1. 准备一张 **360° 等距圆柱投影** 的全景图（2:1 比例，如 8192×4096），文件格式 jpg；
-2. 放到 `screensaver/Assets/pano.jpg`（覆盖即可）；
-3. 重新运行：
+2. 放进图库目录 `~/Pictures/PanoWallpaper/`；
+3. 菜单栏「选择壁纸图片…」→ 点它即可切换。
 
-   ```bash
-   ./install.sh
-   ```
+**或者**（编译为默认壁纸，适合设为首选图）：
 
-   （只想刷新屏保不重装菜单栏工具，也可以只跑 `./screensaver/build_screensaver.sh --install`）
+1. 覆盖 `screensaver/Assets/pano.jpg`；
+2. 重新运行 `./install.sh`（或 `./screensaver/build_screensaver.sh --install`）。
 
 说明：
 
 - 图片最长边超过 **8192px** 会自动降采样到 8192，保证清晰度与性能的平衡；
 - 球面贴图方向已校准（`flipU=true, flipV=false`），普通等距图直接可用；
-- 贴图方向不正确的图会水平镜像或上下颠倒，见[开发](#开发)一节如何重新校准。
+- 贴图方向不正确的图会水平镜像或上下颠倒，见[开发](#开发)一节如何重新校准；
+- 没有全景图时，Release 自带 4 张 CC0 高清风景可直接用。
 
 ---
 
@@ -224,22 +236,24 @@ Configuration = {"module": {"relative": "file://…/PanoScreenSaver.saver"}}   #
 
 ```
 LivePanoWallpaper/
-├── install.sh                 # 一键安装（编译屏保 + 菜单栏工具 + 启用壁纸 + 启动）
+├── install.sh                 # 一键安装（壁纸包导入 + 编译组件 + 启用壁纸 + 启动）
 ├── uninstall.sh               # 一键卸载（含壁纸配置还原）
+├── wallpapers/                # 壁纸包（8K CC0 风景图，随 Release 分发，不进仓库）
 ├── scripts/
 │   └── wallpaper.py           # 安全读写壁纸库 Index.plist（带备份/还原）
 ├── screensaver/               # 屏保方案（当前推荐）
-│   ├── PanoScreenSaverView.swift   # ScreenSaverView 子类：加载图、渲染、轮询参数
-│   ├── PanoScene.swift             # SceneKit 球面场景 + 自动旋转 + 倾斜叠加
+│   ├── PanoScreenSaverView.swift   # ScreenSaverView 子类：加载图、渲染、轮询参数、热加载
+│   ├── PanoScene.swift             # SceneKit 球面场景 + 自动旋转 + 倾斜叠加 + 换纹理
 │   ├── SensorReader.swift          # 读共享内存（PanoControl 写入的倾斜数据，每帧 60Hz）
 │   ├── build_screensaver.sh        # 编译 .saver → 安装到 ~/Library/Screen Savers/
 │   └── Assets/
 │       ├── pano.jpg                # 你的全景图（.gitignore 忽略，不提交）
 │       └── demo_pano.jpg           # 内置演示全景图（程序生成，克隆即可用）
 ├── menubar/                   # 菜单栏控制工具 PanoControl
-│   ├── main.swift                  # 状态栏菜单：速度/方向/视角/视野/倾斜跟随
+│   ├── main.swift                  # 状态栏菜单：速度/方向/视角/视野/倾斜跟随/选择壁纸
 │   ├── TiltSensor.swift            # 读取内置 IMU（加速度计 + 陀螺仪，未文档化 IOKit HID）
 │   ├── SensorWriter.swift          # 写共享内存（俯仰 + 偏航，60Hz）
+│   ├── GalleryWindow.swift         # 「选择壁纸」图库窗口（网格卡片缩略图）
 │   ├── Info.plist
 │   └── build.sh                    # 编译 .app → 安装到 ~/Applications/
 ├── legacy/
@@ -249,6 +263,7 @@ LivePanoWallpaper/
 └── tools/                     # 开发调试工具
     ├── gyro_monitor/               # 实时姿态监控（加速度计 + 陀螺仪可视化）
     ├── measure_power.sh            # powermetrics 功耗测量（评估动态壁纸耗电）
+    ├── hdr2jpg.py                  # HDR 全景 → 等距 jpg（Reinhard 色调映射 + 方向修正）
     ├── make_demo_pano.py           # 生成内置演示全景图
     ├── make_synthetic.py           # 生成贴图方向校准用的合成等距图
     ├── analyze.py                  # 分析合成图的方位标识

@@ -114,4 +114,12 @@ final class PanoScene: NSObject, SCNSceneRendererDelegate {
     func setFov(_ fov: CGFloat) {
         cameraNode.camera?.fieldOfView = fov
     }
+
+    /// 运行时替换全景图纹理（「选择壁纸」热切换，无需重建屏保）。
+    func updateTexture(_ image: NSImage) {
+        guard let sphereNode = scene.rootNode.childNodes.first,
+              let sphere = sphereNode.geometry as? SCNSphere,
+              let mat = sphere.materials.first else { return }
+        mat.diffuse.contents = image
+    }
 }

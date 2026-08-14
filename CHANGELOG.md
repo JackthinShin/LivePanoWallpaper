@@ -3,6 +3,19 @@
 本项目的所有重要变更都记录在此。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.2.0] - 2026-08-14
+
+### 新增
+- **「选择壁纸」图库**：菜单栏「选择壁纸图片…」打开窗口，网格卡片预览本地图库
+  （`~/Pictures/PanoWallpaper/`）里的全景图，点击即热加载切换，无需重启屏保。
+- **壁纸包**：Release 附带 4 张 8K CC0 高清风景（黄昏草原/黄昏山地/森林阳光/雪原森林），
+  `install.sh` 自动导入图库并设默认壁纸，开箱即用。
+- **`tools/hdr2jpg.py`**：HDR 全景 → 等距柱状 jpg 转换工具（Reinhard 色调映射 + 方向修正）。
+
+### 修复
+- HDR 转 jpg 灰度/偏暗：改用 Reinhard 色调映射保留色彩（原 `-auto-level` 被高光主导）。
+- HDR 转 jpg 上下颠倒：修正 ImageMagick PFM 输出行序。
+
 ## [1.1.0] - 2026-08-13
 
 ### 新增
