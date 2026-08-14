@@ -16,3 +16,6 @@ tools/gyro_monitor/gyro_monitor
 
 # 壁纸包（大图，随 Release zip 分发，不进仓库）
 wallpapers/
+
+# 发布产物（主 zip + update.zip）
+release/

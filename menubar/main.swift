@@ -159,6 +159,12 @@ final class AppController: NSObject, NSApplicationDelegate {
         menu.addItem(gallery)
 
         menu.addItem(.separator())
+
+        let update = NSMenuItem(title: "检查更新…", action: #selector(checkUpdate(_:)), keyEquivalent: "u")
+        update.target = self
+        menu.addItem(update)
+
+        menu.addItem(.separator())
         let quit = NSMenuItem(title: "退出", action: #selector(quit(_:)), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
@@ -353,6 +359,58 @@ final class AppController: NSObject, NSApplicationDelegate {
         } else {
             try? FileManager.default.removeItem(at: dest)   // 之前无活动壁纸 → 恢复默认图
         }
+    }
+
+    // MARK: 检查更新
+
+    private var updater: Updater?
+
+    @objc private func checkUpdate(_ sender: Any?) {
+        Updater.checkForUpdates { [weak self] info in
+            guard let self else { return }
+            if let info, Updater.compareVersion(info.version, Updater.currentVersion) > 0 {
+                self.promptUpdate(info)
+            } else {
+                let a = NSAlert()
+                a.messageText = "已是最新版本"
+                a.informativeText = "当前版本 \(Updater.currentVersion)"
+                a.icon = NSImage(systemSymbolName: "checkmark.circle", accessibilityDescription: nil)
+                a.runModal()
+            }
+        }
+    }
+
+    private func promptUpdate(_ info: UpdateInfo) {
+        NSApp.activate(ignoringOtherApps: true)
+        let a = NSAlert()
+        a.messageText = "发现新版本 \(info.version)"
+        a.informativeText = "当前版本：\(Updater.currentVersion)\n\n\(String(info.body.prefix(300)))"
+        a.icon = NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: nil)
+        a.addButton(withTitle: "更新")
+        a.addButton(withTitle: "稍后")
+        if a.runModal() == .alertFirstButtonReturn {
+            performUpdate(info)
+        }
+    }
+
+    private func performUpdate(_ info: UpdateInfo) {
+        let u = Updater()
+        updater = u
+        statusItem.button?.title = "⬇ 更新中…"
+        u.downloadAndInstall(info, progress: { [weak self] p in
+            DispatchQueue.main.async {
+                self?.statusItem.button?.title = String(format: "⬇ %.0f%%", p * 100)
+            }
+        }, completion: { [weak self] ok, msg in
+            DispatchQueue.main.async {
+                self?.statusItem.button?.title = ""
+                let a = NSAlert()
+                a.messageText = ok ? "更新完成" : "更新失败"
+                a.informativeText = msg
+                a.icon = NSImage(systemSymbolName: ok ? "checkmark.circle" : "xmark.octagon", accessibilityDescription: nil)
+                a.runModal()
+            }
+        })
     }
 
     @objc private func quit(_ sender: Any?) {

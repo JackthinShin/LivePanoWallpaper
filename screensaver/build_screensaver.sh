@@ -4,11 +4,12 @@
 set -euo pipefail
 
 cd "$(dirname "$0")"
-BUNDLE="build/PanoScreenSaver.saver"
+# 构建到 /tmp：避开 iCloud 同步给项目文件加的扩展属性（否则 codesign 报 resource fork 失败）
+BUNDLE="/tmp/pano-saver-build/PanoScreenSaver.saver"
 OUT_DIR="$HOME/Library/Screen Savers/PanoScreenSaver.saver"
 
 echo "=== 1. 编译 PanoScreenSaver.saver ==="
-rm -rf build/PanoScreenSaver.saver
+rm -rf /tmp/pano-saver-build
 mkdir -p "$BUNDLE/Contents/MacOS"
 mkdir -p "$BUNDLE/Contents/Resources"
 
@@ -58,6 +59,11 @@ cat > "$BUNDLE/Contents/Info.plist" << 'EOF'
 EOF
 
 echo "=== 4. 签名（ad-hoc）==="
+xattr -cr "$BUNDLE" 2>/dev/null || true
+xattr -d com.apple.FinderInfo "$BUNDLE" 2>/dev/null || true
+xattr -d com.apple.provenance "$BUNDLE" 2>/dev/null || true
+xattr -d "com.apple.fileprovider.fpfs#P" "$BUNDLE" 2>/dev/null || true
+find "$BUNDLE" -name ".DS_Store" -delete 2>/dev/null || true
 codesign --force --sign - "$BUNDLE"
 
 if [ "${1:-}" = "--install" ]; then
