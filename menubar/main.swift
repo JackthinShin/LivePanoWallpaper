@@ -107,6 +107,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         Prefs.ensureConfig()
         // 预创建共享内存文件（tilt=0），屏保随时可读、无倾斜时回正
         sensorWriter.ensure()
+        sensorWriter.reset()   // 启动归零：清掉上次残留偏航，画面回正
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let btn = statusItem.button {
@@ -266,17 +267,23 @@ final class AppController: NSObject, NSApplicationDelegate {
         let gz = tiltSensor.gyroSample.z
         let now = ProcessInfo.processInfo.systemUptime
         if let bias = yawBias {
+            // 运行时零偏微调：低速（近似静止）时把 bias 拉向 gz，抑制长期漂移
+            if abs(gz) < 1.0 {
+                yawBias = bias + 0.003 * (gz - bias)
+            }
             if let t = lastYawTime {
                 let dt = now - t
                 if dt > 0 && dt < 0.5 {
-                    let rate = gz - bias
-                    if abs(rate) > 0.3 { yawAngle += rate * dt }   // 低速不积分，防零偏残余漂移
+                    let rate = gz - (yawBias ?? 0)
+                    if abs(rate) > 0.3 { yawAngle += rate * dt }   // 低速不积分，防漂移
                 }
             }
             lastYawTime = now
         } else {
+            // 校准：检测到运动（|gz|>1.5）则重新开始，确保校准时笔记本静止
             yawCalib.append(gz)
-            if yawCalib.count >= 60 {   // 校准期约 1 秒（60Hz），期间需保持笔记本静止
+            if abs(gz) > 1.5 { yawCalib.removeAll() }
+            if yawCalib.count >= 60 {   // 连续静止约 1 秒（60Hz）才算校准完成
                 yawBias = yawCalib.reduce(0, +) / Double(yawCalib.count)
                 lastYawTime = now
             }

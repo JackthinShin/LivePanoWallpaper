@@ -26,6 +26,14 @@ final class PanoScene: NSObject, SCNSceneRendererDelegate {
     /// 由配置/菜单设定的基准俯仰角（度，负 = 微俯）。
     var basePitchDeg: Double = -6
 
+    /// 目标视野（度，由 setFov 设定；渲染端平滑逼近）。
+    private var targetFov: CGFloat = 85
+
+    /// 参数切换（视角/视野）的平滑过渡状态——每帧指数逼近目标，切换丝滑不跳变。
+    private var displayPitchDeg: Double = -6
+    private var displayFov: CGFloat = 85
+    private let uiSmoothAlpha: Double = 0.25   // 约 4-5 帧（~80ms）完成过渡
+
     /// 自动旋转累计经度（弧度）。
     private var baseLongitudeRad: Double = 0
 
@@ -63,6 +71,12 @@ final class PanoScene: NSObject, SCNSceneRendererDelegate {
         cameraNode.position = SCNVector3Zero
         cameraNode.eulerAngles.x = CGFloat(pitchDeg) * .pi / 180   // 略向下俯，增加临场感
         scene.rootNode.addChildNode(cameraNode)
+
+        // 初始化平滑状态，避免首帧跳变
+        basePitchDeg = pitchDeg
+        displayPitchDeg = pitchDeg
+        targetFov = fov
+        displayFov = fov
     }
 
     // MARK: - SCNSceneRendererDelegate
@@ -96,8 +110,13 @@ final class PanoScene: NSObject, SCNSceneRendererDelegate {
             smoothPitch += smoothAlpha * (sp - smoothPitch)
             smoothYaw += smoothAlpha * (sy - smoothYaw)
         }
-        cameraNode.eulerAngles.x = CGFloat(basePitchDeg - smoothPitch) * .pi / 180
+        // 参数过渡：菜单改「垂直视角/视野」时平滑逼近目标（约 80ms），不跳变
+        displayPitchDeg += uiSmoothAlpha * (basePitchDeg - displayPitchDeg)
+        displayFov += CGFloat(uiSmoothAlpha) * (targetFov - displayFov)
+
+        cameraNode.eulerAngles.x = CGFloat(displayPitchDeg - smoothPitch) * .pi / 180
         cameraNode.eulerAngles.y = CGFloat(baseLongitudeRad) + CGFloat(smoothYaw) * .pi / 180
+        cameraNode.camera?.fieldOfView = displayFov
     }
 
     /// 把相机经度设为固定值（供离屏预览测试用）。
@@ -110,9 +129,9 @@ final class PanoScene: NSObject, SCNSceneRendererDelegate {
         basePitchDeg = degrees
     }
 
-    /// 视野（FOV，值越大越广角）。
+    /// 视野（FOV，值越大越广角）。只设目标值，渲染回调里平滑过渡。
     func setFov(_ fov: CGFloat) {
-        cameraNode.camera?.fieldOfView = fov
+        targetFov = fov
     }
 
     /// 运行时替换全景图纹理（「选择壁纸」热切换，无需重建屏保）。
