@@ -1,27 +1,40 @@
 import AppKit
 import ImageIO
 
-/// 「选择壁纸」图库窗口：网格卡片（圆角缩略图 + 居中文件名），hover 高亮，点击即选。
-/// 用 NSStackView 精确控制间距（四边等距、卡片间距一致），替代 NSGridView 的自动排布。
+/// 「选择壁纸」图库窗口（标准对话框交互）：
+/// 可滚动的网格卡片 → 点击选中高亮预览 → 底部「确认/取消」，确认才应用并关闭。
+/// 每次打开都重新扫描图库目录，新增壁纸立即可见。
 final class GalleryWindowController: NSWindowController {
 
     private let galleryDir: URL
-    private let onSelect: (URL) -> Void
+    private let onPreview: (URL) -> Void
+    private let onConfirm: (URL) -> Void
+    private let onCancel: () -> Void
     private var galleryImages: [URL] = []
+    private var cards: [CardView] = []
+    private var selectedIndex: Int? {
+        didSet { updateSelection() }
+    }
+    private var confirmButton: NSButton!
 
     // 布局常量
-    private let thumbW: CGFloat = 200      // 缩略图宽（2:1 全景）
-    private let thumbH: CGFloat = 100
-    private let cardW: CGFloat = 224       // 卡片 = 缩略图 + 四周 padding
-    private let cardH: CGFloat = 154
-    private let spacing: CGFloat = 14      // 卡片间距（行/列一致）
-    private let edge: CGFloat = 20         // 窗口边缘 padding（四周一致）
+    private let cardW: CGFloat = 224
+    private let cardH: CGFloat = 150
+    private let spacing: CGFloat = 14
+    private let edge: CGFloat = 18
     private let maxCols = 3
+    private let maxGridH: CGFloat = 460     // 网格区最大高，超出滚动
+    private let barH: CGFloat = 52          // 底部按钮条高
 
-    init(galleryDir: URL, onSelect: @escaping (URL) -> Void) {
+    init(galleryDir: URL,
+         onPreview: @escaping (URL) -> Void,
+         onConfirm: @escaping (URL) -> Void,
+         onCancel: @escaping () -> Void) {
         self.galleryDir = galleryDir
-        self.onSelect = onSelect
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 760, height: 380),
+        self.onPreview = onPreview
+        self.onConfirm = onConfirm
+        self.onCancel = onCancel
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 760, height: 400),
                             styleMask: [.titled, .closable],
                             backing: .buffered, defer: false)
         panel.title = "选择壁纸"
@@ -46,35 +59,77 @@ final class GalleryWindowController: NSWindowController {
             return
         }
 
+        // ---- 网格（多行，可滚动）----
         let cols = min(maxCols, images.count)
-        // 每行一个 horizontal stack，多行塞进 vertical stack
         let outer = NSStackView()
         outer.orientation = .vertical
         outer.spacing = spacing
+        outer.alignment = .centerX                   // 每行居中（末行不满不拉伸）
         outer.edgeInsets = NSEdgeInsets(top: edge, left: edge, bottom: edge, right: edge)
 
+        cards = []
         for start in stride(from: 0, to: images.count, by: cols) {
             let rowStack = NSStackView()
             rowStack.orientation = .horizontal
             rowStack.spacing = spacing
+            rowStack.distribution = .gravityAreas    // 卡片保持固定尺寸，不被拉伸
             for i in start..<min(start + cols, images.count) {
-                rowStack.addArrangedSubview(card(for: images[i], index: i))
+                let card = makeCard(for: images[i], index: i)
+                cards.append(card)
+                rowStack.addArrangedSubview(card)
             }
             outer.addArrangedSubview(rowStack)
         }
 
-        let rows = Int(ceil(Double(images.count) / Double(cols)))
-        let contentW = CGFloat(cols) * cardW + CGFloat(cols - 1) * spacing + 2 * edge
-        let contentH = CGFloat(rows) * cardH + CGFloat(rows - 1) * spacing + 2 * edge
-        window.setContentSize(NSSize(width: contentW, height: min(contentH, 540)))
-
-        // 直接让 stack 作为窗口内容视图：填满内容区，edgeInsets 保证四周等距对称
-        outer.alignment = .centerX
+        let scroll = NSScrollView()
+        scroll.documentView = outer
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .noBorder
+        scroll.drawsBackground = false
         outer.translatesAutoresizingMaskIntoConstraints = false
-        window.contentView = outer
+
+        // ---- 底部按钮条 ----
+        let cancelBtn = NSButton(title: "取消", target: self, action: #selector(cancel(_:)))
+        cancelBtn.bezelStyle = .rounded
+        let confirmBtn = NSButton(title: "确认", target: self, action: #selector(confirm(_:)))
+        confirmBtn.bezelStyle = .rounded
+        confirmBtn.keyEquivalent = "\r"                   // 回车=确认
+        confirmBtn.isEnabled = false
+        self.confirmButton = confirmBtn
+        let bar = NSStackView(views: [cancelBtn, confirmBtn])
+        bar.orientation = .horizontal
+        bar.spacing = 10
+        bar.edgeInsets = NSEdgeInsets(top: 10, left: edge, bottom: 12, right: edge)
+
+        // ---- 容器布局：上网格 + 下按钮条 ----
+        let container = NSView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(scroll)
+        container.addSubview(bar)
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: container.topAnchor),
+            scroll.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            bar.topAnchor.constraint(equalTo: scroll.bottomAnchor),
+            bar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            bar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            bar.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            // 网格文档：宽度铺满滚动区、顶部对齐，高度随内容 → 垂直滚动
+            outer.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            outer.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            outer.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+        ])
+
+        window.contentView = container
+        let rows = Int(ceil(Double(images.count) / Double(cols)))
+        let gridH = CGFloat(rows) * cardH + CGFloat(rows - 1) * spacing + 2 * edge
+        let winW = CGFloat(cols) * 240 + CGFloat(cols - 1) * spacing + 2 * edge
+        let winH = min(gridH, maxGridH) + barH
+        window.setContentSize(NSSize(width: max(winW, 560), height: winH))
     }
 
-    private func card(for url: URL, index: Int) -> NSView {
+    private func makeCard(for url: URL, index: Int) -> CardView {
         // 缩略图（圆角）
         let thumb = NSImageView()
         thumb.image = thumbnail(for: url)
@@ -95,24 +150,16 @@ final class GalleryWindowController: NSWindowController {
         inner.spacing = 7
         inner.alignment = .centerX
 
-        // 卡片容器：圆角 + 边框 + hover 高亮
-        let card = CardView()
-        card.wantsLayer = true
-        card.layer?.cornerRadius = 8
-        card.layer?.borderWidth = 1
-        card.layer?.borderColor = NSColor.separatorColor.cgColor
+        let card = CardView(index: index)
         card.toolTip = url.lastPathComponent
-        card.identifier = NSUserInterfaceItemIdentifier("card_\(index)")
-
         inner.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(inner)
         NSLayoutConstraint.activate([
-            card.widthAnchor.constraint(equalToConstant: cardW),
             card.heightAnchor.constraint(equalToConstant: cardH),
+            card.widthAnchor.constraint(equalToConstant: cardW),
             inner.centerXAnchor.constraint(equalTo: card.centerXAnchor),
             inner.centerYAnchor.constraint(equalTo: card.centerYAnchor),
         ])
-
         let click = NSClickGestureRecognizer(target: self, action: #selector(cardClicked(_:)))
         card.addGestureRecognizer(click)
         return card
@@ -137,19 +184,69 @@ final class GalleryWindowController: NSWindowController {
               ] as CFDictionary) else {
             return NSImage(systemSymbolName: "photo", accessibilityDescription: nil) ?? NSImage()
         }
-        return NSImage(cgImage: cg, size: NSSize(width: thumbW, height: thumbH))
+        return NSImage(cgImage: cg, size: NSSize(width: 210, height: 105))
+    }
+
+    // MARK: - 选中 & 确认/取消
+
+    private func updateSelection() {
+        for (i, card) in cards.enumerated() {
+            card.isSelected = (i == selectedIndex)
+        }
+        confirmButton.isEnabled = selectedIndex != nil
     }
 
     @objc private func cardClicked(_ g: NSClickGestureRecognizer) {
-        guard let raw = g.view?.identifier?.rawValue, raw.hasPrefix("card_"),
-              let idx = Int(raw.dropFirst(5)), idx >= 0, idx < galleryImages.count else { return }
-        onSelect(galleryImages[idx])
+        guard let card = g.view as? CardView, card.index < galleryImages.count else { return }
+        selectedIndex = card.index
+        onPreview(galleryImages[card.index])   // 点击即预览：桌面立即切换该壁纸
+    }
+
+    @objc private func confirm(_ sender: Any?) {
+        guard let i = selectedIndex, i < galleryImages.count else { return }
+        onConfirm(galleryImages[i])
+        window?.close()
+    }
+
+    @objc private func cancel(_ sender: Any?) {
+        onCancel()   // 取消：恢复预览前的壁纸
         window?.close()
     }
 }
 
-/// 带 hover 高亮的卡片视图。
+/// 带 hover 高亮 + 选中态的卡片视图。
 private final class CardView: NSView {
+    let index: Int
+    var isSelected = false {
+        didSet { refreshAppearance() }
+    }
+    private var isHovered = false
+
+    init(index: Int) {
+        self.index = index
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 8
+        layer?.borderWidth = 1
+        refreshAppearance()
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private func refreshAppearance() {
+        guard let layer else { return }
+        if isSelected {
+            layer.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.15).cgColor
+            layer.borderColor = NSColor.controlAccentColor.cgColor
+            layer.borderWidth = 2
+        } else {
+            layer.backgroundColor = isHovered
+                ? NSColor.controlAccentColor.withAlphaComponent(0.08).cgColor
+                : NSColor.clear.cgColor
+            layer.borderColor = NSColor.separatorColor.cgColor
+            layer.borderWidth = 1
+        }
+    }
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
@@ -157,10 +254,6 @@ private final class CardView: NSView {
                                        options: [.activeInKeyWindow, .mouseEnteredAndExited],
                                        owner: self, userInfo: nil))
     }
-    override func mouseEntered(with event: NSEvent) {
-        layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.12).cgColor
-    }
-    override func mouseExited(with event: NSEvent) {
-        layer?.backgroundColor = NSColor.clear.cgColor
-    }
+    override func mouseEntered(with event: NSEvent) { isHovered = true; refreshAppearance() }
+    override func mouseExited(with event: NSEvent) { isHovered = false; refreshAppearance() }
 }

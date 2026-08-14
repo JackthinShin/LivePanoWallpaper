@@ -303,35 +303,55 @@ final class AppController: NSObject, NSApplicationDelegate {
     // MARK: 选择壁纸
 
     private var galleryWindow: GalleryWindowController?
+    private var prevActiveData: Data?   // 打开窗口前的活动壁纸备份（取消时恢复）
 
     @objc private func openGallery(_ sender: Any?) {
         let dir = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Pictures/PanoWallpaper")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        if galleryWindow == nil {
-            galleryWindow = GalleryWindowController(galleryDir: dir) { [weak self] url in
-                self?.applyGallerySelection(url)
-            }
+        // 备份当前活动壁纸，供「取消」时恢复
+        if let active = activeURL(), let d = try? Data(contentsOf: active) {
+            prevActiveData = d
+        } else {
+            prevActiveData = nil
         }
+        // 每次打开都重建窗口 → 重新扫描图库
+        galleryWindow = GalleryWindowController(galleryDir: dir,
+            onPreview: { [weak self] url in self?.applyActive(url) },
+            onConfirm: { [weak self] url in self?.applyActive(url) },
+            onCancel: { [weak self] in self?.restoreActive() })
         galleryWindow?.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
         galleryWindow?.window?.makeKeyAndOrderFront(nil)
     }
 
-    /// 把选中的壁纸图复制到屏保容器 Data/tmp/pano_active.jpg，屏保 0.1s 内热加载生效。
-    private func applyGallerySelection(_ url: URL) {
-        guard let container = screensaverContainerPath() else {
+    /// 活动壁纸路径（屏保容器 Data/tmp/pano_active.jpg，屏保 0.1s 内热加载）。
+    private func activeURL() -> URL? {
+        guard let container = screensaverContainerPath() else { return nil }
+        return URL(fileURLWithPath: container).appendingPathComponent("Data/tmp/pano_active.jpg")
+    }
+
+    /// 把选中图设为活动壁纸（热加载，桌面立即预览）。
+    private func applyActive(_ url: URL) {
+        guard let dest = activeURL() else {
             NSLog("PanoControl: 找不到屏保容器，无法设置壁纸")
             return
         }
-        let dest = URL(fileURLWithPath: container)
-            .appendingPathComponent("Data/tmp/pano_active.jpg")
         do {
             try? FileManager.default.removeItem(at: dest)
             try FileManager.default.copyItem(at: url, to: dest)
-            NSLog("PanoControl: 已切换壁纸 → %@", url.lastPathComponent)
         } catch {
-            NSLog("PanoControl: 复制壁纸失败 %@", error.localizedDescription)
+            NSLog("PanoControl: 设置壁纸失败 %@", error.localizedDescription)
+        }
+    }
+
+    /// 取消选壁纸：恢复预览前的壁纸。
+    private func restoreActive() {
+        guard let dest = activeURL() else { return }
+        if let data = prevActiveData {
+            try? data.write(to: dest)
+        } else {
+            try? FileManager.default.removeItem(at: dest)   // 之前无活动壁纸 → 恢复默认图
         }
     }
 
